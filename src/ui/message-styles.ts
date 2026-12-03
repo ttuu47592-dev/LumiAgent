@@ -90,5 +90,49 @@ export const MESSAGE_STYLES = `
 .la-message-inspector button:disabled { opacity:.4; cursor:default; }
 .la-drawer :is(button,summary,[role=button]):focus-visible { outline:2px solid var(--lumiverse-primary); outline-offset:3px; }
 @media(prefers-reduced-motion:reduce) { .la-msg-bubble,.la-activity-summary *,.la-edits-card *,.la-reasoning-summary * { animation:none!important; transition:none!important; } }
-@media(hover:none),(pointer:coarse) { .la-msg-actions { opacity:1; pointer-events:auto; } .la-msg-action-btn { min-width:40px; min-height:40px; display:inline-flex; align-items:center; justify-content:center; } }
+@media(hover:none),(pointer:coarse) {
+  .la-msg-actions { opacity:1; pointer-events:auto; }
+  .la-msg-action-btn { min-width:40px; min-height:40px; display:inline-flex; align-items:center; justify-content:center; }
+  .la-session-item-delete { opacity:0.78; min-width:38px; min-height:38px; }
+  .la-compact-tooltip { display:none!important; }
+  .la-textarea,.la-combo-search,.la-msg-edit-textarea,.la-settings-textarea,.la-picker-search,.la-agent-settings :is(input,select,textarea) { font-size:16px; }
+}
+@container drawer (max-width: 520px) {
+  .la-header { padding:8px 10px; gap:6px; }
+  .la-header-row-char { gap:5px; }
+  .la-header-row-char .la-combo-host-char { flex:1 1 120px; }
+  .la-header-row-meta { gap:5px; }
+  .la-header-row-meta .la-combo-host-conn { flex:1 1 105px; }
+  .la-header .la-btn { min-width:34px; min-height:34px; }
+  .la-header .la-combo-trigger { min-height:36px; padding:6px 9px; font-size:13px; }
+  .la-combo-pop { max-width:calc(100vw - 24px); min-width:min(240px, calc(100vw - 32px)); }
+  .la-combo-list { max-height:min(260px, 42dvh); }
+  .la-thread { padding:14px 10px; scrollbar-gutter:auto; }
+  .la-thread > .la-virt-spacer > .la-virt-inner { padding-bottom:max(22px, calc(min(84px, 18cqw) * 0.67 + 16px)); }
+  .la-composer { padding:8px 10px 10px; }
+  .la-mousey { left:8px; height:min(84px, 18cqw); }
+  .la-mousey.la-mousey-blood { height:min(64px, 14cqw); }
+  .la-composer-area { flex-direction:column; align-items:stretch; padding:8px 10px 6px; gap:4px; border-radius:16px; }
+  .la-textarea { width:100%; padding:4px 2px; max-height:110px; font-size:16px; }
+  .la-composer-actions { width:100%; justify-content:flex-start; gap:6px; padding-top:4px; border-top:1px solid var(--lumiverse-border-subtle); }
+  .la-composer-actions .la-send-btn,.la-composer-actions .la-cancel-btn { margin-left:auto; }
+  .la-msg-user .la-msg-bubble { max-width:92%; }
+  .la-msg-user .la-msg-bubble.is-editing { width:100%; }
+  .la-jump-wrap { right:10px; bottom:10px; }
+}
+@media(max-width:640px) {
+  .la-textarea,.la-combo-search,.la-msg-edit-textarea,.la-settings-textarea,.la-picker-search,.la-agent-settings :is(input,select,textarea) { font-size:16px; }
+  .la-diff-modal-root { max-height:100%; }
+  .la-diff-sxs-head,.la-diff-sxs-row { grid-template-columns:1fr; }
+  .la-diff-sxs-headcell-old,.la-diff-sxs-cell:first-child { border-right:none; border-bottom:1px solid var(--lumiverse-border-light); }
+  .la-toast { max-width:calc(100vw - 24px); bottom:max(16px, env(safe-area-inset-bottom, 0px)); }
+  .la-ask-overlay,.la-phoneline-overlay { top:var(--la-vv-top, 0px); left:var(--la-vv-left, 0px); width:var(--la-vv-width, 100vw); height:var(--la-vv-height, 100dvh); bottom:auto; right:auto; padding:10px; }
+}
+.la-toast { z-index:10010; }
+.la-ask-overlay,.la-phoneline-overlay { z-index:10004; }
+.la-ask-pill { z-index:10002; bottom:max(18px, env(safe-area-inset-bottom, 0px)); }
+.la-meet-img { height:min(280px, 42dvh); }
+@container drawer (max-width: 520px) {
+  .la-mousey-bubble { max-width:min(200px, calc(100vw - 110px)); }
+}
 `;

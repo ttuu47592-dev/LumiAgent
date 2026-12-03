@@ -16,14 +16,28 @@ import { ICON_LUMIAGENT } from "../ui/icons";
 import type { SillyTavernTransport } from "./sillytavern-spindle";
 import type { STContext } from "./sillytavern-types";
 
+const WIDGET_POS_KEY = "lumiagent.floatingWidgetPos.v1";
+const WIDGET_SIZE = 48;
+const WIDGET_MARGIN = 10;
+
+interface SavedWidgetPos {
+  edge: "left" | "right";
+  yRatio: number;
+}
+
 const HOST_CSS = `
 :root {
-  --lumiverse-bg: color-mix(in srgb, var(--SmartThemeChatTintColor, #121216) 92%, #121216);
-  --lumiverse-bg-dark: color-mix(in srgb, var(--SmartThemeChatTintColor, #0c0c10) 96%, #08080c);
+  --la-vv-top: 0px;
+  --la-vv-left: 0px;
+  --la-vv-width: 100vw;
+  --la-vv-height: 100dvh;
+
+  --lumiverse-bg: color-mix(in srgb, var(--SmartThemeChatTintColor, #121216) 94%, #121216);
+  --lumiverse-bg-dark: color-mix(in srgb, var(--SmartThemeChatTintColor, #0c0c10) 97%, #08080c);
   --lumiverse-bg-deep: #09090d;
-  --lumiverse-bg-elevated: color-mix(in srgb, var(--SmartThemeBlurTintColor, #191920) 92%, #191920);
+  --lumiverse-bg-elevated: color-mix(in srgb, var(--SmartThemeBlurTintColor, #191920) 94%, #191920);
   --lumiverse-bg-hover: rgba(255, 255, 255, 0.08);
-  --lumiverse-bg-subtle: color-mix(in srgb, var(--SmartThemeBlurTintColor, #16161c) 88%, #16161c);
+  --lumiverse-bg-subtle: color-mix(in srgb, var(--SmartThemeBlurTintColor, #16161c) 90%, #16161c);
   --lumiverse-surface-alt: color-mix(in srgb, var(--SmartThemeQuoteColor, #9370db) 16%, transparent);
 
   --lumiverse-border: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
@@ -74,10 +88,24 @@ const HOST_CSS = `
   --lumiverse-transition-fast: 140ms ease;
 }
 
+.la-drawer,
+.la-drawer *,
+.la-drawer *::before,
+.la-drawer *::after,
+.spindle-modal,
+.spindle-modal *,
+.spindle-ctx-menu,
+.spindle-ctx-menu *,
+.la-st-window-shell,
+.la-st-window-shell * {
+  box-sizing: border-box;
+}
+
 .la-st-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(2px);
   z-index: 9997;
   opacity: 0;
   pointer-events: none;
@@ -89,81 +117,139 @@ const HOST_CSS = `
   pointer-events: auto;
 }
 
-.la-st-drawer-shell {
+.la-st-window-shell {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(490px, 100vw);
+  top: 50%;
+  left: 50%;
+  width: min(500px, calc(100vw - 32px));
+  height: min(680px, calc(100dvh - 48px));
   z-index: 9998;
   display: flex;
   flex-direction: column;
   background: var(--lumiverse-bg);
   color: var(--lumiverse-text);
-  border-left: 1px solid var(--lumiverse-border);
-  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(var(--SmartThemeBlurStrength, 8px));
-  transform: translateX(102%);
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  border: 1px solid var(--lumiverse-border-light);
+  border-radius: 16px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(var(--SmartThemeBlurStrength, 10px));
+  overflow: hidden;
+  visibility: hidden;
+  opacity: 0;
+  transform: translate(-50%, calc(-50% + 12px)) scale(0.96);
+  transition: opacity 170ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 180ms;
   pointer-events: none;
 }
 
-.la-st-drawer-shell.is-open {
-  transform: translateX(0);
+.la-st-window-shell.has-custom-pos {
+  transform: translateY(12px) scale(0.96);
+}
+
+.la-st-window-shell.is-open {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition: opacity 170ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
   pointer-events: auto;
 }
 
-.la-st-drawer-chrome {
+.la-st-window-shell.is-open.has-custom-pos {
+  transform: none;
+}
+
+@media (max-width: 640px) {
+  .la-st-window-shell,
+  .la-st-window-shell.has-custom-pos {
+    top: calc(var(--la-vv-top, 0px) + max(8px, env(safe-area-inset-top, 0px))) !important;
+    left: calc(var(--la-vv-left, 0px) + max(8px, env(safe-area-inset-left, 0px))) !important;
+    width: calc(var(--la-vv-width, 100vw) - max(16px, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px))) !important;
+    height: calc(var(--la-vv-height, 100dvh) - max(16px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px))) !important;
+    border-radius: 16px;
+    transform: translateY(14px) scale(0.97);
+  }
+
+  .la-st-window-shell.is-open,
+  .la-st-window-shell.is-open.has-custom-pos {
+    transform: none;
+  }
+
+  .la-drawer.la-drawer-expanded {
+    top: var(--la-vv-top, 0px) !important;
+    left: var(--la-vv-left, 0px) !important;
+    width: var(--la-vv-width, 100vw) !important;
+    height: var(--la-vv-height, 100dvh) !important;
+    bottom: auto !important;
+    right: auto !important;
+  }
+}
+
+.la-st-window-chrome {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 34px;
-  padding: 0 10px 0 12px;
+  height: 40px;
+  padding: 0 8px 0 14px;
   background: var(--lumiverse-bg-dark);
   border-bottom: 1px solid var(--lumiverse-border-subtle);
   font-family: var(--lumiverse-font-family);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--lumiverse-text-secondary);
   flex-shrink: 0;
+  user-select: none;
+  touch-action: none;
 }
 
-.la-st-drawer-brand {
+@media (min-width: 641px) {
+  .la-st-window-chrome {
+    cursor: grab;
+  }
+  .la-st-window-chrome.is-dragging {
+    cursor: grabbing;
+  }
+}
+
+.la-st-window-brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
 
-.la-st-drawer-brand svg {
-  width: 15px;
-  height: 15px;
+.la-st-window-brand svg {
+  width: 17px;
+  height: 17px;
   color: var(--lumiverse-primary);
   flex-shrink: 0;
 }
 
-.la-st-drawer-close {
+.la-st-window-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.la-st-window-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--lumiverse-text-muted);
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
 
-.la-st-drawer-close:hover {
+.la-st-window-close:hover {
   background: var(--lumiverse-bg-hover);
   color: var(--lumiverse-text);
 }
 
-.la-st-drawer-body {
+.la-st-window-body {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -171,7 +257,7 @@ const HOST_CSS = `
   overflow: hidden;
 }
 
-.la-st-drawer-body > [data-spindle-extension-root] {
+.la-st-window-body > [data-spindle-extension-root] {
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
@@ -179,15 +265,50 @@ const HOST_CSS = `
   flex-direction: column;
 }
 
-.la-drawer,
-.la-drawer *,
-.la-drawer *::before,
-.la-drawer *::after,
-.spindle-modal,
-.spindle-modal *,
-.spindle-ctx-menu,
-.spindle-ctx-menu * {
-  box-sizing: border-box;
+#la_st_floating_widget {
+  position: fixed;
+  width: ${WIDGET_SIZE}px;
+  height: ${WIDGET_SIZE}px;
+  z-index: 9996;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, #9370db) 55%, var(--lumiverse-border-light));
+  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #1a1a24) 94%, #1a1a24);
+  color: var(--lumiverse-text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+  backdrop-filter: blur(var(--SmartThemeBlurStrength, 8px));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 150ms ease, opacity 150ms ease, box-shadow 150ms ease, left 180ms ease, top 180ms ease;
+}
+
+#la_st_floating_widget:hover {
+  transform: scale(1.06);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55), 0 0 0 2px var(--lumiverse-primary-020);
+}
+
+#la_st_floating_widget.is-dragging {
+  transition: none;
+  transform: scale(1.08);
+  cursor: grabbing;
+}
+
+#la_st_floating_widget.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.8);
+}
+
+#la_st_floating_widget svg {
+  width: 24px;
+  height: 24px;
+  color: var(--lumiverse-primary);
+  pointer-events: none;
 }
 
 #la_st_topbar_btn {
@@ -218,36 +339,6 @@ const HOST_CSS = `
   display: block;
 }
 
-#la_st_floating_btn {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 9996;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 13px;
-  border-radius: 999px;
-  border: 1px solid var(--lumiverse-border-light);
-  background: var(--lumiverse-bg-elevated);
-  color: var(--lumiverse-text);
-  font-family: var(--lumiverse-font-family);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: var(--lumiverse-shadow-md);
-  cursor: pointer;
-}
-
-#la_st_floating_btn:hover {
-  border-color: var(--lumiverse-primary);
-}
-
-#la_st_floating_btn svg {
-  width: 17px;
-  height: 17px;
-  color: var(--lumiverse-primary);
-}
-
 .la-st-ext-icon svg {
   width: 16px;
   height: 16px;
@@ -262,7 +353,7 @@ const HOST_CSS = `
 }
 
 .la-st-settings-btn {
-  padding: 7px 12px;
+  padding: 8px 12px;
   border-radius: 6px;
   border: 1px solid var(--lumiverse-border);
   background: var(--lumiverse-primary-015);
@@ -276,6 +367,11 @@ const HOST_CSS = `
 .la-st-settings-btn:hover {
   background: var(--lumiverse-primary-020);
   border-color: var(--lumiverse-primary);
+}
+
+.la-st-settings-btn-secondary {
+  background: transparent;
+  font-weight: 500;
 }
 
 .la-st-settings-check {
@@ -307,7 +403,7 @@ const HOST_CSS = `
 .spindle-modal {
   width: 420px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100dvh - 32px);
+  max-height: calc(var(--la-vv-height, 100dvh) - 32px);
   display: flex;
   flex-direction: column;
   background: var(--lumiverse-bg-elevated);
@@ -319,12 +415,35 @@ const HOST_CSS = `
   font-family: var(--lumiverse-font-family);
 }
 
+@media (max-width: 640px) {
+  .spindle-modal-backdrop {
+    top: var(--la-vv-top, 0px);
+    left: var(--la-vv-left, 0px);
+    width: var(--la-vv-width, 100vw);
+    height: var(--la-vv-height, 100dvh);
+    bottom: auto;
+    right: auto;
+    padding: 8px;
+  }
+
+  .spindle-modal {
+    width: calc(var(--la-vv-width, 100vw) - 16px) !important;
+    max-width: calc(var(--la-vv-width, 100vw) - 16px);
+    max-height: calc(var(--la-vv-height, 100dvh) - 16px) !important;
+    border-radius: 14px;
+  }
+
+  .spindle-modal-body {
+    padding: 12px;
+  }
+}
+
 .spindle-modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--lumiverse-border);
   background: var(--lumiverse-bg-subtle);
   flex-shrink: 0;
@@ -344,8 +463,8 @@ const HOST_CSS = `
   background: transparent;
   border: 1px solid transparent;
   color: var(--lumiverse-text-muted);
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--lumiverse-radius-sm);
   font-size: 18px;
   line-height: 1;
@@ -363,8 +482,23 @@ const HOST_CSS = `
 .spindle-modal-body {
   padding: 14px 16px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   min-height: 0;
   flex: 1 1 auto;
+}
+
+.spindle-modal-body:has(> .la-diff-modal-root) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.spindle-modal-body > .la-diff-modal-root {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100% !important;
+  max-height: 100% !important;
 }
 
 .spindle-confirm-message {
@@ -383,8 +517,8 @@ const HOST_CSS = `
 
 .spindle-confirm-btn {
   border-radius: var(--lumiverse-radius-sm);
-  padding: 6px 14px;
-  font-size: 12px;
+  padding: 8px 14px;
+  font-size: 13px;
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
@@ -425,6 +559,7 @@ const HOST_CSS = `
   position: fixed;
   z-index: 10005;
   min-width: 170px;
+  max-width: calc(100vw - 16px);
   padding: 5px;
   background: var(--lumiverse-bg-elevated);
   border: 1px solid var(--lumiverse-border-light);
@@ -441,9 +576,9 @@ const HOST_CSS = `
   background: transparent;
   border: 0;
   color: var(--lumiverse-text);
-  padding: 7px 10px;
+  padding: 9px 12px;
   border-radius: var(--lumiverse-radius-sm);
-  font-size: 12px;
+  font-size: 13px;
   font-family: inherit;
   cursor: pointer;
 }
@@ -489,6 +624,31 @@ function makeUuid(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function loadWidgetPos(): SavedWidgetPos {
+  try {
+    const raw = localStorage.getItem(WIDGET_POS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SavedWidgetPos>;
+      const edge = parsed.edge === "left" ? "left" : "right";
+      const yRatio = typeof parsed.yRatio === "number" && Number.isFinite(parsed.yRatio)
+        ? Math.max(0.05, Math.min(0.95, parsed.yRatio))
+        : 0.82;
+      return { edge, yRatio };
+    }
+  } catch {
+    /* ignore storage unavailability */
+  }
+  return { edge: "right", yRatio: 0.82 };
+}
+
+function saveWidgetPos(pos: SavedWidgetPos): void {
+  try {
+    localStorage.setItem(WIDGET_POS_KEY, JSON.stringify(pos));
+  } catch {
+    /* ignore storage unavailability */
+  }
+}
+
 export function createSillyTavernFrontend(
   transport: SillyTavernTransport,
   getStContext: () => STContext,
@@ -503,7 +663,7 @@ export function createSillyTavernFrontend(
   const openModals: Array<{ backdrop: HTMLElement; dismiss: () => void; persistent: boolean }> = [];
   const activateHandlers = new Set<() => void>();
   let disposed = false;
-  let drawerOpen = false;
+  let windowOpen = false;
 
   // Route staged workspace uploads through in-memory browser staging.
   (globalThis as Record<string, unknown>).__lumiagentStageUpload = (
@@ -517,45 +677,220 @@ export function createSillyTavernFrontend(
   document.head.appendChild(hostStyle);
   activeStyles.add(hostStyle);
 
+  // Sync visual viewport CSS vars so the mobile window stays above the soft keyboard.
+  const syncVisualViewport = (): void => {
+    const vv = window.visualViewport;
+    const rootStyle = document.documentElement.style;
+    if (vv) {
+      rootStyle.setProperty("--la-vv-top", `${Math.round(vv.offsetTop)}px`);
+      rootStyle.setProperty("--la-vv-left", `${Math.round(vv.offsetLeft)}px`);
+      rootStyle.setProperty("--la-vv-width", `${Math.round(vv.width)}px`);
+      rootStyle.setProperty("--la-vv-height", `${Math.round(vv.height)}px`);
+    } else {
+      rootStyle.setProperty("--la-vv-top", "0px");
+      rootStyle.setProperty("--la-vv-left", "0px");
+      rootStyle.setProperty("--la-vv-width", `${window.innerWidth}px`);
+      rootStyle.setProperty("--la-vv-height", `${window.innerHeight}px`);
+    }
+  };
+  syncVisualViewport();
+  window.visualViewport?.addEventListener("resize", syncVisualViewport);
+  window.visualViewport?.addEventListener("scroll", syncVisualViewport);
+  window.addEventListener("resize", syncVisualViewport);
+
   const backdrop = document.createElement("div");
   backdrop.className = "la-st-backdrop";
   backdrop.id = "lumiagent-st-backdrop";
 
-  const drawerShell = document.createElement("aside");
-  drawerShell.className = "la-st-drawer-shell";
-  drawerShell.id = "lumiagent-st-drawer";
-  drawerShell.setAttribute("aria-label", "LumiAgent Drawer");
-  drawerShell.setAttribute("data-lumiagent-capture-exclude", "");
+  const windowShell = document.createElement("aside");
+  windowShell.className = "la-st-window-shell";
+  windowShell.id = "lumiagent-st-window";
+  windowShell.setAttribute("aria-label", "LumiAgent Floating Window");
+  windowShell.setAttribute("data-lumiagent-capture-exclude", "");
 
   const chrome = document.createElement("div");
-  chrome.className = "la-st-drawer-chrome";
+  chrome.className = "la-st-window-chrome";
   const brand = document.createElement("div");
-  brand.className = "la-st-drawer-brand";
+  brand.className = "la-st-window-brand";
   brand.innerHTML = `${ICON_LUMIAGENT}<span>LumiAgent</span>`;
-  const drawerCloseBtn = document.createElement("button");
-  drawerCloseBtn.type = "button";
-  drawerCloseBtn.className = "la-st-drawer-close";
-  drawerCloseBtn.setAttribute("aria-label", "Close LumiAgent drawer");
-  drawerCloseBtn.textContent = "×";
-  chrome.append(brand, drawerCloseBtn);
 
-  const drawerBody = document.createElement("div");
-  drawerBody.className = "la-st-drawer-body";
-  drawerShell.append(chrome, drawerBody);
+  const actions = document.createElement("div");
+  actions.className = "la-st-window-actions";
+  const windowCloseBtn = document.createElement("button");
+  windowCloseBtn.type = "button";
+  windowCloseBtn.className = "la-st-window-close";
+  windowCloseBtn.setAttribute("aria-label", "Minimize LumiAgent window");
+  windowCloseBtn.title = "Minimize to floating widget";
+  windowCloseBtn.textContent = "×";
+  actions.appendChild(windowCloseBtn);
+  chrome.append(brand, actions);
 
-  document.body.append(backdrop, drawerShell);
+  const windowBody = document.createElement("div");
+  windowBody.className = "la-st-window-body";
+  windowShell.append(chrome, windowBody);
+
+  const floatingWidget = document.createElement("button");
+  floatingWidget.id = "la_st_floating_widget";
+  floatingWidget.type = "button";
+  floatingWidget.setAttribute("aria-label", "Open LumiAgent floating window");
+  floatingWidget.title = "Open LumiAgent (drag to move)";
+  floatingWidget.innerHTML = ICON_LUMIAGENT;
+
+  document.body.append(floatingWidget, backdrop, windowShell);
+
+  let widgetPos = loadWidgetPos();
+  let widgetEnabled = true;
+
+  const positionFloatingWidget = (): void => {
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vLeft = vv ? vv.offsetLeft : 0;
+    const vTop = vv ? vv.offsetTop : 0;
+
+    const minX = vLeft + WIDGET_MARGIN;
+    const maxX = Math.max(minX, vLeft + vw - WIDGET_SIZE - WIDGET_MARGIN);
+    const minY = vTop + 56;
+    const maxY = Math.max(minY, vTop + vh - WIDGET_SIZE - 16);
+
+    const x = widgetPos.edge === "left" ? minX : maxX;
+    const y = Math.round(minY + (maxY - minY) * widgetPos.yRatio);
+    floatingWidget.style.left = `${x}px`;
+    floatingWidget.style.top = `${Math.max(minY, Math.min(maxY, y))}px`;
+  };
+
+  const syncFloatingWidgetVisibility = (): void => {
+    const hide = !widgetEnabled || windowOpen;
+    floatingWidget.classList.toggle("is-hidden", hide);
+  };
+
+  positionFloatingWidget();
+  window.addEventListener("resize", positionFloatingWidget);
+  window.visualViewport?.addEventListener("resize", positionFloatingWidget);
+
+  // Drag vs tap handling for the persistent floating orb.
+  let dragPointerId: number | null = null;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragOriginX = 0;
+  let dragOriginY = 0;
+  let didDrag = false;
+
+  floatingWidget.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 && ev.pointerType === "mouse") return;
+    dragPointerId = ev.pointerId;
+    dragStartX = ev.clientX;
+    dragStartY = ev.clientY;
+    const rect = floatingWidget.getBoundingClientRect();
+    dragOriginX = rect.left;
+    dragOriginY = rect.top;
+    didDrag = false;
+    floatingWidget.setPointerCapture(ev.pointerId);
+  });
+
+  floatingWidget.addEventListener("pointermove", (ev) => {
+    if (dragPointerId !== ev.pointerId) return;
+    const dx = ev.clientX - dragStartX;
+    const dy = ev.clientY - dragStartY;
+    if (!didDrag && Math.hypot(dx, dy) > 6) {
+      didDrag = true;
+      floatingWidget.classList.add("is-dragging");
+    }
+    if (!didDrag) return;
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vLeft = vv ? vv.offsetLeft : 0;
+    const vTop = vv ? vv.offsetTop : 0;
+    const nextX = Math.max(vLeft + WIDGET_MARGIN, Math.min(vLeft + vw - WIDGET_SIZE - WIDGET_MARGIN, dragOriginX + dx));
+    const nextY = Math.max(vTop + 12, Math.min(vTop + vh - WIDGET_SIZE - 12, dragOriginY + dy));
+    floatingWidget.style.left = `${nextX}px`;
+    floatingWidget.style.top = `${nextY}px`;
+  });
+
+  const endWidgetDrag = (ev: PointerEvent): void => {
+    if (dragPointerId !== ev.pointerId) return;
+    dragPointerId = null;
+    floatingWidget.classList.remove("is-dragging");
+    if (didDrag) {
+      const rect = floatingWidget.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const vw = vv ? vv.width : window.innerWidth;
+      const vh = vv ? vv.height : window.innerHeight;
+      const vLeft = vv ? vv.offsetLeft : 0;
+      const vTop = vv ? vv.offsetTop : 0;
+      const edge: "left" | "right" = rect.left + WIDGET_SIZE / 2 < vLeft + vw / 2 ? "left" : "right";
+      const minY = vTop + 56;
+      const maxY = Math.max(minY + 1, vTop + vh - WIDGET_SIZE - 16);
+      const yRatio = Math.max(0, Math.min(1, (rect.top - minY) / (maxY - minY)));
+      widgetPos = { edge, yRatio };
+      saveWidgetPos(widgetPos);
+      positionFloatingWidget();
+      return;
+    }
+    setWindowOpen(true);
+  };
+
+  floatingWidget.addEventListener("pointerup", endWidgetDrag);
+  floatingWidget.addEventListener("pointercancel", () => {
+    dragPointerId = null;
+    floatingWidget.classList.remove("is-dragging");
+  });
+
+  // Desktop window header drag so users can reposition the floating window.
+  let winDragId: number | null = null;
+  let winStartX = 0;
+  let winStartY = 0;
+  let winOriginLeft = 0;
+  let winOriginTop = 0;
+
+  chrome.addEventListener("pointerdown", (ev) => {
+    if (window.innerWidth <= 640) return;
+    if ((ev.target as HTMLElement)?.closest("button")) return;
+    winDragId = ev.pointerId;
+    const rect = windowShell.getBoundingClientRect();
+    winStartX = ev.clientX;
+    winStartY = ev.clientY;
+    winOriginLeft = rect.left;
+    winOriginTop = rect.top;
+    windowShell.classList.add("has-custom-pos");
+    windowShell.style.left = `${rect.left}px`;
+    windowShell.style.top = `${rect.top}px`;
+    chrome.classList.add("is-dragging");
+    chrome.setPointerCapture(ev.pointerId);
+  });
+
+  chrome.addEventListener("pointermove", (ev) => {
+    if (winDragId !== ev.pointerId) return;
+    const rect = windowShell.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - 48);
+    const nextLeft = Math.max(8, Math.min(maxLeft, winOriginLeft + (ev.clientX - winStartX)));
+    const nextTop = Math.max(8, Math.min(maxTop, winOriginTop + (ev.clientY - winStartY)));
+    windowShell.style.left = `${nextLeft}px`;
+    windowShell.style.top = `${nextTop}px`;
+  });
+
+  const endWinDrag = (ev: PointerEvent): void => {
+    if (winDragId !== ev.pointerId) return;
+    winDragId = null;
+    chrome.classList.remove("is-dragging");
+  };
+  chrome.addEventListener("pointerup", endWinDrag);
+  chrome.addEventListener("pointercancel", endWinDrag);
 
   let topbarBtn: HTMLElement | null = null;
   let extMenuItem: HTMLElement | null = null;
   let settingsDrawer: HTMLElement | null = null;
-  let floatingBtn: HTMLButtonElement | null = null;
 
-  const setDrawerOpen = (next: boolean): void => {
-    drawerOpen = next;
-    drawerShell.classList.toggle("is-open", next);
+  const setWindowOpen = (next: boolean): void => {
+    windowOpen = next;
+    syncVisualViewport();
+    windowShell.classList.toggle("is-open", next);
     backdrop.classList.toggle("is-open", next);
     topbarBtn?.classList.toggle("is-active", next);
     topbarBtn?.classList.toggle("selected", next);
+    syncFloatingWidgetVisibility();
     if (next) {
       for (const fn of activateHandlers) {
         try {
@@ -567,44 +902,30 @@ export function createSillyTavernFrontend(
     }
   };
 
-  const toggleDrawer = (): void => setDrawerOpen(!drawerOpen);
-  drawerCloseBtn.addEventListener("click", () => setDrawerOpen(false));
-  backdrop.addEventListener("click", () => setDrawerOpen(false));
+  const toggleWindow = (): void => setWindowOpen(!windowOpen);
+  windowCloseBtn.addEventListener("click", () => setWindowOpen(false));
+  backdrop.addEventListener("click", () => setWindowOpen(false));
 
   const mountSillyTavernLaunchers = (): void => {
     const topHolder = document.querySelector("#top-settings-holder");
-    if (topHolder) {
-      if (floatingBtn) {
-        floatingBtn.remove();
-        floatingBtn = null;
-      }
-      if (!document.getElementById("la_st_topbar_btn")) {
-        const btn = document.createElement("div");
-        btn.id = "la_st_topbar_btn";
-        btn.className = "drawer-icon interactable";
-        btn.title = "LumiAgent";
-        btn.setAttribute("role", "button");
-        btn.setAttribute("tabindex", "0");
-        btn.setAttribute("aria-label", "Toggle LumiAgent Drawer");
-        btn.innerHTML = ICON_LUMIAGENT;
-        btn.addEventListener("click", toggleDrawer);
-        btn.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            toggleDrawer();
-          }
-        });
-        topHolder.appendChild(btn);
-        topbarBtn = btn;
-      }
-    } else if (!document.getElementById("la_st_floating_btn")) {
-      const fb = document.createElement("button");
-      fb.id = "la_st_floating_btn";
-      fb.type = "button";
-      fb.innerHTML = `${ICON_LUMIAGENT}<span>LumiAgent</span>`;
-      fb.addEventListener("click", toggleDrawer);
-      document.body.appendChild(fb);
-      floatingBtn = fb;
+    if (topHolder && !document.getElementById("la_st_topbar_btn")) {
+      const btn = document.createElement("div");
+      btn.id = "la_st_topbar_btn";
+      btn.className = "drawer-icon interactable";
+      btn.title = "LumiAgent";
+      btn.setAttribute("role", "button");
+      btn.setAttribute("tabindex", "0");
+      btn.setAttribute("aria-label", "Toggle LumiAgent floating window");
+      btn.innerHTML = ICON_LUMIAGENT;
+      btn.addEventListener("click", toggleWindow);
+      btn.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggleWindow();
+        }
+      });
+      topHolder.appendChild(btn);
+      topbarBtn = btn;
     }
 
     const extMenu = document.querySelector("#extensionsMenu");
@@ -618,7 +939,7 @@ export function createSillyTavernFrontend(
       const label = document.createElement("span");
       label.textContent = "LumiAgent";
       item.append(iconWrap, label);
-      item.addEventListener("click", () => setDrawerOpen(true));
+      item.addEventListener("click", () => setWindowOpen(true));
       extMenu.appendChild(item);
       extMenuItem = item;
     }
@@ -629,7 +950,12 @@ export function createSillyTavernFrontend(
     if (settingsRoot && !document.getElementById("la_st_settings_drawer")) {
       const st = getStContext();
       st.extensionSettings ??= {};
-      const extCfg = ((st.extensionSettings["lumiagent"] as { openOnStartup?: boolean } | undefined) ??= {});
+      const extCfg = ((st.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined) ??= {});
+      if (extCfg.showFloatingWidget === false) {
+        widgetEnabled = false;
+        syncFloatingWidgetVisibility();
+      }
+
       const wrap = document.createElement("div");
       wrap.id = "la_st_settings_drawer";
       wrap.className = "extension_container";
@@ -651,29 +977,54 @@ export function createSillyTavernFrontend(
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "menu_button la-st-settings-btn";
-      openBtn.textContent = "Open LumiAgent Workbench";
-      openBtn.addEventListener("click", () => setDrawerOpen(true));
+      openBtn.textContent = "Open LumiAgent Window";
+      openBtn.addEventListener("click", () => setWindowOpen(true));
 
-      const checkLabel = document.createElement("label");
-      checkLabel.className = "la-st-settings-check";
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = Boolean(extCfg.openOnStartup);
-      checkbox.addEventListener("change", () => {
+      const widgetLabel = document.createElement("label");
+      widgetLabel.className = "la-st-settings-check";
+      const widgetCheckbox = document.createElement("input");
+      widgetCheckbox.type = "checkbox";
+      widgetCheckbox.checked = extCfg.showFloatingWidget !== false;
+      widgetCheckbox.addEventListener("change", () => {
         const curSt = getStContext();
-        const cfg = ((curSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean } | undefined) ??= {});
-        cfg.openOnStartup = checkbox.checked;
+        curSt.extensionSettings ??= {};
+        const cfg = ((curSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined) ??= {});
+        cfg.showFloatingWidget = widgetCheckbox.checked;
+        widgetEnabled = widgetCheckbox.checked;
+        syncFloatingWidgetVisibility();
         curSt.saveSettingsDebounced?.();
       });
-      const checkText = document.createElement("span");
-      checkText.textContent = "Open LumiAgent drawer on startup";
-      checkLabel.append(checkbox, checkText);
+      widgetLabel.append(widgetCheckbox, Object.assign(document.createElement("span"), { textContent: "Show floating chat widget" }));
+
+      const startupLabel = document.createElement("label");
+      startupLabel.className = "la-st-settings-check";
+      const startupCheckbox = document.createElement("input");
+      startupCheckbox.type = "checkbox";
+      startupCheckbox.checked = Boolean(extCfg.openOnStartup);
+      startupCheckbox.addEventListener("change", () => {
+        const curSt = getStContext();
+        curSt.extensionSettings ??= {};
+        const cfg = ((curSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined) ??= {});
+        cfg.openOnStartup = startupCheckbox.checked;
+        curSt.saveSettingsDebounced?.();
+      });
+      startupLabel.append(startupCheckbox, Object.assign(document.createElement("span"), { textContent: "Open window on startup" }));
+
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "menu_button la-st-settings-btn la-st-settings-btn-secondary";
+      resetBtn.textContent = "Reset widget position";
+      resetBtn.addEventListener("click", () => {
+        widgetPos = { edge: "right", yRatio: 0.82 };
+        saveWidgetPos(widgetPos);
+        positionFloatingWidget();
+      });
 
       const hint = document.createElement("p");
       hint.className = "la-st-settings-hint";
-      hint.textContent = "Tip: run /lumiagent in chat or click the LumiAgent icon in the top bar.";
+      hint.textContent = "Drag the floating widget to dock on either edge, or run /lumiagent in chat.";
 
-      controls.append(openBtn, checkLabel, hint);
+      controls.append(openBtn, widgetLabel, startupLabel, resetBtn, hint);
       content.appendChild(controls);
 
       header.addEventListener("click", () => {
@@ -697,20 +1048,20 @@ export function createSillyTavernFrontend(
       initialSt.registerSlashCommand(
         "lumiagent",
         () => {
-          toggleDrawer();
+          toggleWindow();
           return "";
         },
         [],
-        "Toggle the LumiAgent workbench drawer",
+        "Toggle the LumiAgent floating window",
       );
     } else if (typeof initialSt.SlashCommandParser?.addCommandObject === "function") {
       initialSt.SlashCommandParser.addCommandObject({
         name: "lumiagent",
         callback: () => {
-          toggleDrawer();
+          toggleWindow();
           return "";
         },
-        helpString: "Toggle the LumiAgent workbench drawer",
+        helpString: "Toggle the LumiAgent floating window",
       });
     }
   } catch {
@@ -718,11 +1069,13 @@ export function createSillyTavernFrontend(
   }
 
   initialSt.extensionSettings ??= {};
-  const openOnStartup = Boolean(
-    (initialSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean } | undefined)?.openOnStartup,
-  );
-  if (openOnStartup) {
-    setDrawerOpen(true);
+  const initCfg = initialSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined;
+  if (initCfg?.showFloatingWidget === false) {
+    widgetEnabled = false;
+  }
+  syncFloatingWidgetVisibility();
+  if (Boolean(initCfg?.openOnStartup)) {
+    setWindowOpen(true);
   }
 
   const offBackend = transport.registerFrontendReceiver((msg) => {
@@ -792,8 +1145,8 @@ export function createSillyTavernFrontend(
       }
       return;
     }
-    if (drawerOpen && !drawerShell.querySelector(".la-drawer-expanded")) {
-      setDrawerOpen(false);
+    if (windowOpen && !windowShell.querySelector(".la-drawer-expanded")) {
+      setWindowOpen(false);
     }
   };
   document.addEventListener("keydown", onKeyDown);
@@ -816,10 +1169,10 @@ export function createSillyTavernFrontend(
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
     if (options.width) {
-      dialog.style.width = `${Math.min(options.width, Math.max(280, window.innerWidth - 32))}px`;
+      dialog.style.width = `${Math.min(options.width, Math.max(280, window.innerWidth - 24))}px`;
     }
     if (options.maxHeight) {
-      dialog.style.maxHeight = `${Math.min(options.maxHeight, Math.max(240, window.innerHeight - 32))}px`;
+      dialog.style.maxHeight = `${Math.min(options.maxHeight, Math.max(240, window.innerHeight - 24))}px`;
     }
 
     const header = document.createElement("div");
@@ -895,8 +1248,8 @@ export function createSillyTavernFrontend(
       msgEl.className = "spindle-confirm-message";
       msgEl.textContent = options.message;
 
-      const actions = document.createElement("div");
-      actions.className = "spindle-confirm-actions";
+      const actionsEl = document.createElement("div");
+      actionsEl.className = "spindle-confirm-actions";
 
       const cancelBtn = document.createElement("button");
       cancelBtn.type = "button";
@@ -919,8 +1272,8 @@ export function createSillyTavernFrontend(
       });
       modal.onDismiss(() => finish(false));
 
-      actions.append(cancelBtn, confirmBtn);
-      modal.root.append(msgEl, actions);
+      actionsEl.append(cancelBtn, confirmBtn);
+      modal.root.append(msgEl, actionsEl);
       queueMicrotask(() => confirmBtn.focus());
     });
   };
@@ -1069,8 +1422,8 @@ export function createSillyTavernFrontend(
       createSandboxFrame() {
         throw new Error("Sandbox frames unavailable in SillyTavern mode");
       },
-      query: (selector: string) => drawerBody.querySelector(selector),
-      queryAll: (selector: string) => Array.from(drawerBody.querySelectorAll(selector)),
+      query: (selector: string) => windowBody.querySelector(selector),
+      queryAll: (selector: string) => Array.from(windowBody.querySelectorAll(selector)),
       getMessageId: () => null,
       findMessageElement: () => null,
       listMessageElements: () => [],
@@ -1098,7 +1451,7 @@ export function createSillyTavernFrontend(
         const root = document.createElement("div");
         root.setAttribute("data-spindle-extension-root", "");
         root.dataset["tabId"] = options.id;
-        drawerBody.replaceChildren(root);
+        windowBody.replaceChildren(root);
         return {
           root,
           tabId: options.id,
@@ -1106,7 +1459,7 @@ export function createSillyTavernFrontend(
           setShortName() {},
           setBadge() {},
           activate() {
-            setDrawerOpen(true);
+            setWindowOpen(true);
           },
           destroy() {
             activateHandlers.clear();
@@ -1218,6 +1571,11 @@ export function createSillyTavernFrontend(
       disposed = true;
       offBackend();
       for (const unbind of stCleanups) unbind();
+      window.removeEventListener("resize", syncVisualViewport);
+      window.removeEventListener("resize", positionFloatingWidget);
+      window.visualViewport?.removeEventListener("resize", syncVisualViewport);
+      window.visualViewport?.removeEventListener("scroll", syncVisualViewport);
+      window.visualViewport?.removeEventListener("resize", positionFloatingWidget);
       document.removeEventListener("keydown", onKeyDown);
       for (const m of [...openModals]) m.dismiss();
       for (const s of activeStyles) s.remove();
@@ -1225,8 +1583,8 @@ export function createSillyTavernFrontend(
       topbarBtn?.remove();
       extMenuItem?.remove();
       settingsDrawer?.remove();
-      floatingBtn?.remove();
-      drawerShell.remove();
+      floatingWidget.remove();
+      windowShell.remove();
       backdrop.remove();
       messageListeners.clear();
       eventListeners.clear();

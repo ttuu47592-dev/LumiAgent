@@ -48,7 +48,7 @@
       align-items: center;
       gap: 10px;
       height: 44px;
-      padding: 0 14px;
+      padding: 0 12px;
       background: rgba(19, 19, 27, 0.96);
       border-bottom: 1px solid var(--SmartThemeBorderColor);
       flex-shrink: 0;
@@ -61,7 +61,14 @@
       margin-right: auto;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .st-brand span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .st-char-switch {
@@ -72,6 +79,7 @@
       padding: 4px 8px;
       font-size: 12px;
       font-family: inherit;
+      max-width: 150px;
     }
 
     .st-workspace {
@@ -90,11 +98,20 @@
       }
     }
 
-    .st-chat-pane {
+    .st-chat-column {
       display: flex;
       flex-direction: column;
-      padding: 18px;
-      gap: 14px;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    .st-chat-pane {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 12px;
       overflow-y: auto;
       background: radial-gradient(circle at top left, rgba(147, 112, 219, 0.09), transparent 45%), #101017;
     }
@@ -103,7 +120,7 @@
       background: var(--SmartThemeBlurTintColor);
       border: 1px solid var(--SmartThemeBorderColor);
       border-radius: 10px;
-      padding: 14px;
+      padding: 12px 14px;
     }
 
     .st-card-summary h2 {
@@ -123,7 +140,7 @@
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--SmartThemeBorderColor);
       border-radius: 10px;
-      padding: 12px 14px;
+      padding: 11px 13px;
       font-size: 13px;
       line-height: 1.5;
     }
@@ -133,6 +150,28 @@
       margin-bottom: 4px;
       color: var(--SmartThemeQuoteColor);
       font-size: 12px;
+    }
+
+    #send_form {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+      background: rgba(18, 18, 25, 0.96);
+      border-top: 1px solid var(--SmartThemeBorderColor);
+      flex-shrink: 0;
+    }
+
+    #send_textarea {
+      flex: 1;
+      min-width: 0;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--SmartThemeBorderColor);
+      border-radius: 10px;
+      color: var(--SmartThemeBodyColor);
+      padding: 8px 12px;
+      font-size: 14px;
+      font-family: inherit;
     }
 
     .st-sidebar {
@@ -199,15 +238,20 @@
   <div class="st-shell">
     <div id="top-settings-holder">
       <div class="st-brand">
-        <span>SillyTavern Preview Host</span>
+        <span>SillyTavern Preview</span>
         <select id="st-preview-char-select" class="st-char-switch" aria-label="Active SillyTavern character"></select>
       </div>
     </div>
     <div class="st-workspace">
-      <main class="st-chat-pane">
-        <section class="st-card-summary" id="st-card-preview"></section>
-        <div id="st-chat-preview"></div>
-      </main>
+      <div class="st-chat-column">
+        <main class="st-chat-pane">
+          <section class="st-card-summary" id="st-card-preview"></section>
+          <div id="st-chat-preview"></div>
+        </main>
+        <div id="send_form">
+          <input id="send_textarea" type="text" placeholder="SillyTavern chat message (use the floating widget to open LumiAgent)..." />
+        </div>
+      </div>
       <aside class="st-sidebar">
         <div>
           <div class="st-panel-title">Extensions Menu</div>
@@ -370,7 +414,7 @@
           regex: [],
           variables: { global: { observatory_wing: "open" } },
           connectionManager: { profiles: [] },
-          lumiagent: { openOnStartup: true },
+          lumiagent: { openOnStartup: false, showFloatingWidget: true },
         },
         powerUserSettings: {
           personas: { "traveler.png": "Traveler" },

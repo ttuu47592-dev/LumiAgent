@@ -109,7 +109,8 @@ export function mountCombo(root: HTMLElement): ComboHandle {
         row.appendChild(sub);
       }
       const idx = i;
-      row.addEventListener("mousedown", (ev) => { ev.preventDefault(); select(item.id); });
+      row.addEventListener("mousedown", (ev) => { ev.preventDefault(); });
+      row.addEventListener("click", () => { select(item.id); });
       row.addEventListener("mouseenter", () => { activeIndex = idx; updateActive(); });
       list.appendChild(row);
       rowEls.push(row);
@@ -130,19 +131,30 @@ export function mountCombo(root: HTMLElement): ComboHandle {
     trigger.classList.toggle("is-placeholder", !item);
   };
 
+  const clampPopover = (): void => {
+    pop.style.left = "0";
+    pop.style.right = "";
+    const rect = pop.getBoundingClientRect();
+    const overflowRight = rect.right - (window.innerWidth - 10);
+    if (overflowRight > 0) {
+      pop.style.left = `${Math.max(-rect.left + 10, -overflowRight)}px`;
+    }
+  };
+
   const open = (): void => {
     if (disabled || isOpen) return;
     isOpen = true;
     pop.style.display = "";
     root.classList.add("is-open");
     search.value = "";
-    // Rebuild `filtered` to the full item list BEFORE computing activeIndex; a
-    // prior search left it narrowed, so findIndex against the stale array would
-    // highlight (and Enter would select) the wrong row.
     renderList();
     activeIndex = Math.max(0, filtered.findIndex((it) => it.id === value));
     updateActive();
-    queueMicrotask(() => search.focus());
+    requestAnimationFrame(clampPopover);
+    const isTouch = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+    if (!isTouch) {
+      queueMicrotask(() => search.focus());
+    }
   };
 
   const close = (): void => {
@@ -168,11 +180,11 @@ export function mountCombo(root: HTMLElement): ComboHandle {
     else if (ev.key === "Escape") { ev.preventDefault(); close(); trigger.focus(); }
   });
 
-  const onDocClick = (ev: MouseEvent): void => {
+  const onDocClick = (ev: Event): void => {
     if (!isOpen) return;
     if (!root.contains(ev.target as Node)) close();
   };
-  document.addEventListener("mousedown", onDocClick);
+  document.addEventListener("pointerdown", onDocClick);
 
   updateTrigger();
 
@@ -190,7 +202,7 @@ export function mountCombo(root: HTMLElement): ComboHandle {
     setPlaceholder(text) { placeholder = text; updateTrigger(); },
     setDisabled(d) { disabled = d; trigger.disabled = d; root.classList.toggle("is-disabled", d); if (d) close(); },
     destroy() {
-      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("pointerdown", onDocClick);
       root.innerHTML = "";
       listeners = [];
     },
