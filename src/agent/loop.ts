@@ -154,6 +154,7 @@ export interface RunAgentInput {
   readonly spendCapTokens?: number | null | undefined;
   readonly settings?: AgentSettings | undefined;
   readonly readOnlyMode?: boolean | undefined;
+  readonly onStageProposals?: ((proposals: readonly import("../types").ProposedChange[]) => void) | undefined;
   readonly delegation?: DelegationContext | undefined;
 }
 
@@ -353,6 +354,7 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
   const detector = new LoopDetector({ maxRepetitions: 3, loopDetectionWindow: 4 });
 
   let finishedSummary: string | undefined;
+  let stopAfterCurrentTurn = false;
 
   const deferredSchemas = input.deferredToolSchemas ?? {};
   const discoveredToolNames = seedDiscoveredFromHistory(input.conversation, deferredSchemas);
@@ -392,6 +394,8 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
       contextTokens: input.contextTokens ?? DEFAULT_CONTEXT_TOKENS,
       recentReads,
       setFinished: (s) => { finishedSummary = s; },
+      stopAfterTurn: () => { stopAfterCurrentTurn = true; },
+      stageProposals: (proposals) => { input.onStageProposals?.(proposals); },
       pushEdit: (rec) => { buffer.edits.push(rec); },
       stageEdit: async (rec) => {
         if (rec.scope === undefined) {
@@ -965,7 +969,7 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
     // Loop detection with progress known. Any forward motion this turn clears
     // the detector, so repetition that coexists with progress never fires.
     // Only a run of strictly unproductive turns can accumulate to a flag.
-    if (newEdits.length > 0 || revertedThisTurn || finishedSummary !== undefined) {
+    if (newEdits.length > 0 || revertedThisTurn || finishedSummary !== undefined || stopAfterCurrentTurn) {
       detector.noteProgress();
     } else if (toolCalls.length > 0) {
       const loop = detector.recordToolCalls(toolCalls.map((tc) => ({ name: tc.name, input: tc.args })));
@@ -996,6 +1000,11 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
 
     if (finishedSummary !== undefined) {
       yield { type: "paused_for_input", reason: "no_tool_calls", detail: `Task complete: ${finishedSummary}` };
+      return;
+    }
+
+    if (stopAfterCurrentTurn) {
+      yield { type: "paused_for_input", reason: "no_tool_calls" };
       return;
     }
 

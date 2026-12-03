@@ -124,6 +124,7 @@ import { deleteChatMessagesTool } from "./delete-chat-messages";
 import { delegateTool } from "./delegate";
 import { rememberNoteTool } from "./remember-note";
 import { toolSearchTool } from "./tool-search";
+import { proposeChangesTool } from "./propose-changes";
 import { listMcpServersTool, getMcpServerTool, createMcpServerTool, connectMcpServerTool, listMcpToolsTool, callMcpToolTool } from "./mcp";
 
 export const registry = new ToolRegistry();
@@ -422,5 +423,6 @@ registry.register(readVariableTool);
 registry.register(resolveMacrosTool);
 registry.register(todoWriteTool);
 registry.register(toolSearchTool);
+registry.register(proposeChangesTool);
 registry.register(captureUiTool);
 registerToolGroups(registry, isReadOnlyTool);

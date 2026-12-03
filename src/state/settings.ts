@@ -42,6 +42,8 @@ export interface AgentSettings {
   // default). Disable for providers that choke on parallel emission (some
   // Mistral configurations, certain self-hosted setups).
   readonly parallelToolCalls: boolean;
+  readonly toolCallingEnabled: boolean;
+  readonly lastCallMakesChanges: boolean;
   readonly streamResponses: boolean;
   readonly autoCompaction: boolean;
   readonly autoRetries: number;
@@ -133,6 +135,8 @@ export function defaultSettings(): AgentSettings {
     toolOutputCapTokens: null,
     cacheMode: "full",
     parallelToolCalls: true,
+    toolCallingEnabled: true,
+    lastCallMakesChanges: false,
     streamResponses: true,
     autoCompaction: true,
     autoRetries: coerceAutoRetries(undefined),
@@ -191,6 +195,8 @@ export async function loadSettings(spindle: SpindleAPI, userId: string): Promise
     toolOutputCapTokens: coercePositiveInt(s["toolOutputCapTokens"]),
     cacheMode: coerceCacheMode(s["cacheMode"]),
     parallelToolCalls: typeof s["parallelToolCalls"] === "boolean" ? (s["parallelToolCalls"] as boolean) : true,
+    toolCallingEnabled: s["toolCallingEnabled"] !== false,
+    lastCallMakesChanges: s["lastCallMakesChanges"] === true,
     streamResponses: s["streamResponses"] !== false,
     autoCompaction: s["autoCompaction"] !== false,
     autoRetries: coerceAutoRetries(s["autoRetries"]),

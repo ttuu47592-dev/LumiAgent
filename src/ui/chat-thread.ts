@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ChatUserMessage,
   EditLogEntry,
+  ProposedChange,
   SubcallRecord,
   TodoItem,
   TodoStatus,
@@ -44,6 +45,14 @@ export interface ChatThreadDeps {
   // its model-level actions (edit/regen/delete/free) would silently undo
   // compaction. UI renders such messages greyed and read-only.
   isPreCompaction?(messageTs: number): boolean;
+  onAcceptProposal?(assistantMessageId: string, proposalId: string): Promise<void>;
+  onRejectProposal?(assistantMessageId: string, proposalId: string): Promise<void>;
+  onModifyProposal?(assistantMessageId: string, proposalId: string, instructions: string): Promise<void>;
+  onAcceptAllProposals?(assistantMessageId: string): Promise<void>;
+  onRejectAllProposals?(assistantMessageId: string): Promise<void>;
+  getBusyProposalId?(assistantMessageId: string): string | null;
+  getProposalDraft?(proposalId: string): string | undefined;
+  setProposalDraft?(proposalId: string, text: string | null): void;
 }
 
 export interface AssistantHandle {
@@ -709,6 +718,340 @@ function compactionStatus(status: ChatAssistantMessage["status"]): HTMLElement {
   return el("div", "la-compaction-status", status === "streaming" ? "Compacting context…" : "Context compaction");
 }
 
+function proposalKindLabel(kind: ProposedChange["kind"]): string {
+  switch (kind) {
+    case "character_field": return "Card";
+    case "alternate_greeting": return "Greeting";
+    case "world_book_create":
+    case "world_book_update":
+    case "world_book_attach": return "Lorebook";
+    case "world_book_entry_create":
+    case "world_book_entry_update":
+    case "world_book_entry_delete": return "Lore entry";
+    case "chat_message_append":
+    case "chat_message_update": return "Chat";
+  }
+}
+
+function renderDiffOrText(before: string, after: string): HTMLElement {
+  if (before.length > 0 && before !== after) {
+    const stats = computeDiffStats(before, after);
+    const wrap = el("div", "la-proposal-diff");
+    wrap.appendChild(isShortField(before, after) ? renderInlineFieldDiff(before, after) : renderUnifiedDiff(before, after));
+    if (stats.added > 0 || stats.removed > 0) {
+      wrap.appendChild(el("div", "la-proposal-diff-stat", `+${stats.added} / -${stats.removed}`));
+    }
+    return wrap;
+  }
+  const pre = el("pre", "la-proposal-text");
+  pre.textContent = after;
+  return pre;
+}
+
+function renderMetaChips(items: readonly string[]): HTMLElement | null {
+  if (items.length === 0) return null;
+  const row = el("div", "la-proposal-meta");
+  for (const item of items) {
+    row.appendChild(el("span", "la-proposal-chip", item));
+  }
+  return row;
+}
+
+function renderProposalPreview(p: ProposedChange): HTMLElement {
+  const body = el("div", "la-proposal-preview");
+  if (p.kind === "character_field") {
+    const before = Array.isArray(p.before) ? p.before.join(", ") : String(p.before ?? "");
+    const after = Array.isArray(p.value) ? p.value.join(", ") : String(p.value);
+    const chips = renderMetaChips([p.characterName ? `${p.characterName} · ${p.field}` : p.field]);
+    if (chips) body.appendChild(chips);
+    body.appendChild(renderDiffOrText(before, after));
+    return body;
+  }
+  if (p.kind === "alternate_greeting") {
+    const chips = renderMetaChips([
+      p.characterName ?? "Character",
+      p.op === "create" ? "New greeting" : p.op === "delete" ? `Delete #${p.index ?? 0}` : `Greeting #${p.index ?? 0}`,
+    ]);
+    if (chips) body.appendChild(chips);
+    if (p.op === "delete") {
+      body.appendChild(renderDiffOrText(p.before ?? "", ""));
+    } else {
+      body.appendChild(renderDiffOrText(p.before ?? "", p.value ?? ""));
+    }
+    return body;
+  }
+  if (p.kind === "world_book_create") {
+    const meta: string[] = [`Name: ${p.name}`];
+    if (p.attachScope && p.attachScope !== "none") meta.push(`Attach: ${p.attachScope}`);
+    if (p.entries?.length) meta.push(`${p.entries.length} ${p.entries.length === 1 ? "entry" : "entries"}`);
+    const chips = renderMetaChips(meta);
+    if (chips) body.appendChild(chips);
+    if (p.description) {
+      const desc = el("pre", "la-proposal-text");
+      desc.textContent = p.description;
+      body.appendChild(desc);
+    }
+    if (p.entries && p.entries.length > 0) {
+      for (const entry of p.entries) {
+        const sub = el("div", "la-proposal-subentry");
+        const entryMeta = [
+          entry.comment ? `Title: ${entry.comment}` : null,
+          entry.key.length > 0 ? `Keys: ${entry.key.join(", ")}` : null,
+          entry.constant ? "Constant" : null,
+        ].filter((v): v is string => v !== null);
+        const entryChips = renderMetaChips(entryMeta);
+        if (entryChips) sub.appendChild(entryChips);
+        const pre = el("pre", "la-proposal-text");
+        pre.textContent = entry.content;
+        sub.appendChild(pre);
+        body.appendChild(sub);
+      }
+    }
+    return body;
+  }
+  if (p.kind === "world_book_update") {
+    if (p.name !== undefined) {
+      const chips = renderMetaChips(["name"]);
+      if (chips) body.appendChild(chips);
+      body.appendChild(renderDiffOrText(p.before?.name ?? "", p.name));
+    }
+    if (p.description !== undefined) {
+      const chips = renderMetaChips(["description"]);
+      if (chips) body.appendChild(chips);
+      body.appendChild(renderDiffOrText(p.before?.description ?? "", p.description));
+    }
+    return body;
+  }
+  if (p.kind === "world_book_attach") {
+    const chips = renderMetaChips([
+      `Action: ${p.action}`,
+      `Scope: ${p.scope}`,
+      `Book: ${p.bookId}`,
+      ...(p.targetId ? [`Target: ${p.targetId}`] : []),
+    ]);
+    if (chips) body.appendChild(chips);
+    return body;
+  }
+  if (p.kind === "world_book_entry_create") {
+    const e = p.entry;
+    const meta = [
+      p.bookName || p.bookId ? `Book: ${p.bookName ?? p.bookId}` : null,
+      e.comment ? `Title: ${e.comment}` : null,
+      e.key.length > 0 ? `Keys: ${e.key.join(", ")}` : null,
+      e.keysecondary && e.keysecondary.length > 0 ? `Secondary: ${e.keysecondary.join(", ")}` : null,
+      e.constant ? "Constant" : null,
+      e.selective ? "Selective" : null,
+      e.disabled ? "Disabled" : null,
+      e.position !== undefined ? `Pos: ${e.position}` : null,
+      e.depth !== undefined ? `Depth: ${e.depth}` : null,
+      e.order_value !== undefined ? `Order: ${e.order_value}` : null,
+    ].filter((v): v is string => v !== null);
+    const chips = renderMetaChips(meta);
+    if (chips) body.appendChild(chips);
+    const pre = el("pre", "la-proposal-text");
+    pre.textContent = e.content;
+    body.appendChild(pre);
+    return body;
+  }
+  if (p.kind === "world_book_entry_update") {
+    const patch = p.patch;
+    const meta: string[] = [];
+    if (p.bookName || p.bookId) meta.push(`Book: ${p.bookName ?? p.bookId}`);
+    if (Array.isArray(patch["key"])) meta.push(`Keys: ${(patch["key"] as unknown[]).map(String).join(", ")}`);
+    if (Array.isArray(patch["keysecondary"])) meta.push(`Secondary: ${(patch["keysecondary"] as unknown[]).map(String).join(", ")}`);
+    if (typeof patch["comment"] === "string") meta.push(`Title: ${patch["comment"]}`);
+    if (typeof patch["constant"] === "boolean") meta.push(patch["constant"] ? "Constant" : "Non-constant");
+    if (typeof patch["disabled"] === "boolean") meta.push(patch["disabled"] ? "Disabled" : "Enabled");
+    if (typeof patch["position"] === "number") meta.push(`Pos: ${patch["position"]}`);
+    if (typeof patch["depth"] === "number") meta.push(`Depth: ${patch["depth"]}`);
+    if (typeof patch["order_value"] === "number") meta.push(`Order: ${patch["order_value"]}`);
+    const chips = renderMetaChips(meta);
+    if (chips) body.appendChild(chips);
+    if (typeof patch["content"] === "string") {
+      const beforeContent = typeof p.before?.["content"] === "string" ? p.before["content"] : "";
+      body.appendChild(renderDiffOrText(beforeContent, patch["content"]));
+    } else {
+      const pre = el("pre", "la-proposal-text");
+      pre.textContent = JSON.stringify(patch, null, 2);
+      body.appendChild(pre);
+    }
+    return body;
+  }
+  if (p.kind === "world_book_entry_delete") {
+    const chips = renderMetaChips([
+      ...(p.label ? [`Entry: ${p.label}`] : []),
+      ...(p.bookId ? [`Book: ${p.bookId}`] : []),
+    ]);
+    if (chips) body.appendChild(chips);
+    if (p.before) {
+      const pre = el("pre", "la-proposal-text");
+      pre.textContent = p.before;
+      body.appendChild(pre);
+    }
+    return body;
+  }
+  if (p.kind === "chat_message_append") {
+    const chips = renderMetaChips([
+      p.name ? `Speaker: ${p.name}` : "Character",
+      p.asSwipe ? "New swipe" : "New message",
+    ]);
+    if (chips) body.appendChild(chips);
+    const pre = el("pre", "la-proposal-text");
+    pre.textContent = p.content;
+    body.appendChild(pre);
+    return body;
+  }
+  const chips = renderMetaChips([
+    ...(p.name ? [`Speaker: ${p.name}`] : []),
+    `Message: ${p.messageId}`,
+  ]);
+  if (chips) body.appendChild(chips);
+  body.appendChild(renderDiffOrText(p.before ?? "", p.content));
+  return body;
+}
+
+function renderProposalsCard(msg: ChatAssistantMessage, deps: ChatThreadDeps): HTMLElement {
+  const proposals = msg.proposals ?? [];
+  const card = el("div", "la-proposals-card");
+  const pendingCount = proposals.filter((p) => p.status === "pending").length;
+  const acceptedCount = proposals.filter((p) => p.status === "accepted").length;
+  const rejectedCount = proposals.filter((p) => p.status === "rejected").length;
+  const busyId = deps.getBusyProposalId?.(msg.id) ?? null;
+
+  const head = el("div", "la-proposals-head");
+  const title = el("span", "la-proposals-title", "Proposed changes");
+  const summaryParts: string[] = [];
+  if (pendingCount > 0) summaryParts.push(`${pendingCount} pending`);
+  if (acceptedCount > 0) summaryParts.push(`${acceptedCount} applied`);
+  if (rejectedCount > 0) summaryParts.push(`${rejectedCount} rejected`);
+  const summary = el("span", "la-proposals-count", summaryParts.join(" · ") || `${proposals.length} total`);
+  head.append(title, summary);
+
+  if (pendingCount > 1 && (deps.onAcceptAllProposals || deps.onRejectAllProposals)) {
+    const batchActions = el("div", "la-proposals-batch");
+    if (deps.onAcceptAllProposals) {
+      const acceptAllBtn = el("button", "la-btn la-btn-mini la-btn-primary", "Accept all") as HTMLButtonElement;
+      acceptAllBtn.disabled = busyId !== null;
+      acceptAllBtn.addEventListener("click", () => { void deps.onAcceptAllProposals!(msg.id); });
+      batchActions.appendChild(acceptAllBtn);
+    }
+    if (deps.onRejectAllProposals) {
+      const rejectAllBtn = el("button", "la-btn la-btn-mini la-btn-ghost", "Reject all") as HTMLButtonElement;
+      rejectAllBtn.disabled = busyId !== null;
+      rejectAllBtn.addEventListener("click", () => { void deps.onRejectAllProposals!(msg.id); });
+      batchActions.appendChild(rejectAllBtn);
+    }
+    head.appendChild(batchActions);
+  }
+  card.appendChild(head);
+
+  const list = el("div", "la-proposals-list");
+  for (const p of proposals) {
+    const isBusy = busyId === p.id;
+    const item = el("div", `la-proposal-item is-${p.status}${isBusy ? " is-busy" : ""}`);
+
+    const itemHead = el("div", "la-proposal-head");
+    itemHead.appendChild(el("span", "la-proposal-kind", proposalKindLabel(p.kind)));
+    itemHead.appendChild(el("span", "la-proposal-title", p.title));
+    const badgeText = isBusy ? "Updating…" : p.status === "accepted" ? "Applied" : p.status === "rejected" ? "Rejected" : "Pending";
+    const badge = el("span", `la-proposal-badge is-${isBusy ? "busy" : p.status}`, badgeText);
+    itemHead.appendChild(badge);
+    item.appendChild(itemHead);
+
+    item.appendChild(renderProposalPreview(p));
+
+    if (p.error) {
+      item.appendChild(el("div", "la-proposal-error", p.error));
+    }
+
+    if (p.status === "pending") {
+      const draft = deps.getProposalDraft?.(p.id);
+      const modifyWrap = el("div", "la-proposal-modify");
+      modifyWrap.style.display = draft !== undefined ? "" : "none";
+      const modifyTa = document.createElement("textarea");
+      modifyTa.className = "la-proposal-modify-input";
+      modifyTa.rows = 2;
+      modifyTa.placeholder = "Describe how to modify this field (e.g. shorter, more formal, add trigger key)...";
+      modifyTa.value = draft ?? "";
+      modifyTa.disabled = isBusy;
+      modifyTa.addEventListener("input", () => {
+        deps.setProposalDraft?.(p.id, modifyTa.value);
+      });
+      const modifyBtns = el("div", "la-proposal-modify-actions");
+      const cancelModifyBtn = el("button", "la-btn la-btn-mini la-btn-ghost", "Cancel") as HTMLButtonElement;
+      cancelModifyBtn.type = "button";
+      cancelModifyBtn.disabled = isBusy;
+      cancelModifyBtn.addEventListener("click", () => {
+        deps.setProposalDraft?.(p.id, null);
+        modifyWrap.style.display = "none";
+      });
+      const submitModifyBtn = el("button", "la-btn la-btn-mini la-btn-primary", isBusy ? "Updating…" : "Ask AI to modify") as HTMLButtonElement;
+      submitModifyBtn.type = "button";
+      submitModifyBtn.disabled = isBusy;
+      submitModifyBtn.addEventListener("click", () => {
+        if (!deps.onModifyProposal) return;
+        const text = modifyTa.value.trim();
+        if (!text) {
+          modifyTa.focus();
+          return;
+        }
+        deps.setProposalDraft?.(p.id, text);
+        void deps.onModifyProposal(msg.id, p.id, text);
+      });
+      modifyTa.addEventListener("keydown", (ev) => {
+        if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+          ev.preventDefault();
+          submitModifyBtn.click();
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          cancelModifyBtn.click();
+        }
+      });
+      modifyBtns.append(cancelModifyBtn, submitModifyBtn);
+      modifyWrap.append(modifyTa, modifyBtns);
+      item.appendChild(modifyWrap);
+
+      const actions = el("div", "la-proposal-actions");
+      if (deps.onAcceptProposal) {
+        const acceptBtn = el("button", "la-btn la-btn-mini la-btn-primary", "Accept") as HTMLButtonElement;
+        acceptBtn.type = "button";
+        acceptBtn.disabled = isBusy;
+        acceptBtn.addEventListener("click", () => { void deps.onAcceptProposal!(msg.id, p.id); });
+        actions.appendChild(acceptBtn);
+      }
+      if (deps.onModifyProposal) {
+        const modifyBtn = el("button", "la-btn la-btn-mini", "Modify") as HTMLButtonElement;
+        modifyBtn.type = "button";
+        modifyBtn.disabled = isBusy;
+        modifyBtn.addEventListener("click", () => {
+          const isOpen = modifyWrap.style.display !== "none";
+          if (isOpen) {
+            deps.setProposalDraft?.(p.id, null);
+            modifyWrap.style.display = "none";
+          } else {
+            deps.setProposalDraft?.(p.id, modifyTa.value);
+            modifyWrap.style.display = "";
+            modifyTa.focus();
+          }
+        });
+        actions.appendChild(modifyBtn);
+      }
+      if (deps.onRejectProposal) {
+        const rejectBtn = el("button", "la-btn la-btn-mini la-btn-ghost", "Reject") as HTMLButtonElement;
+        rejectBtn.type = "button";
+        rejectBtn.disabled = isBusy;
+        rejectBtn.addEventListener("click", () => { void deps.onRejectProposal!(msg.id, p.id); });
+        actions.appendChild(rejectBtn);
+      }
+      item.appendChild(actions);
+    }
+
+    list.appendChild(item);
+  }
+  card.appendChild(list);
+  return card;
+}
+
 export function renderStaticAssistant(msg: ChatAssistantMessage, deps: ChatThreadDeps, allEdits: EditIndex | readonly EditLogEntry[]): HTMLElement {
   const lookup = (id: string): EditLogEntry | undefined =>
     allEdits instanceof Map ? allEdits.get(id) : (allEdits as readonly EditLogEntry[]).find((e) => e.id === id);
@@ -771,6 +1114,9 @@ export function renderStaticAssistant(msg: ChatAssistantMessage, deps: ChatThrea
 
   if (msg.preview?.toolCount !== undefined) activity.setTotal(msg.preview.toolCount);
   if (msg.error) bubble.append(runNotice(msg.error, true));
+  if (msg.proposals && msg.proposals.length > 0) {
+    bubble.appendChild(renderProposalsCard(msg, deps));
+  }
   if (collected.length > 0) {
     const editsCard = buildEditsCard(wrap, deps);
     editsCard.rebuild(collected);

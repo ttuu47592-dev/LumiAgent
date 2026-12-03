@@ -398,11 +398,13 @@
         createNewWorldInfo: async (name) => {
           worldStore[name] = { entries: {} };
           if (!st.worldNames.includes(name)) st.worldNames.push(name);
+          renderPreview();
           return true;
         },
         deleteWorldInfo: async (name) => {
           delete worldStore[name];
           st.worldNames = st.worldNames.filter((w) => w !== name);
+          renderPreview();
           return true;
         },
         chat: [
@@ -533,21 +535,47 @@
         },
       };
 
+      function escapeHtml(text) {
+        return String(text ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
       function renderPreview() {
         const select = document.getElementById("st-preview-char-select");
         if (select) {
-          select.innerHTML = st.characters.map((c, idx) => `<option value="${idx}" ${idx === Number(st.characterId) ? "selected" : ""}>${c.name}</option>`).join("");
+          select.innerHTML = st.characters.map((c, idx) => `<option value="${idx}" ${idx === Number(st.characterId) ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("");
         }
         const active = st.characters[Number(st.characterId)] || st.characters[0];
         const cardEl = document.getElementById("st-card-preview");
         if (cardEl && active) {
           const desc = active.data?.description ?? active.description ?? "";
-          const wb = active.data?.extensions?.world ?? "None";
-          cardEl.innerHTML = `<h2>${active.name}</h2><p>${desc}\n\n<strong>Linked Lorebook:</strong> ${wb}</p>`;
+          const personality = active.data?.personality ?? active.personality ?? "";
+          const scenario = active.data?.scenario ?? active.scenario ?? "";
+          const firstMes = active.data?.first_mes ?? active.first_mes ?? "";
+          const alts = active.data?.alternate_greetings ?? [];
+          const wbName = active.data?.extensions?.world ?? "";
+          const book = wbName && worldStore[wbName] ? worldStore[wbName] : null;
+          const entries = book && book.entries ? Object.values(book.entries) : [];
+          const wbHtml = wbName
+            ? `<strong>Linked Lorebook:</strong> ${escapeHtml(wbName)} (${entries.length} ${entries.length === 1 ? "entry" : "entries"})`
+              + (entries.length > 0
+                ? `<div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">${entries.map((e) => `<div style="padding:4px 6px;border:1px solid var(--SmartThemeBorderColor);border-radius:4px;font-size:12px;"><strong>${escapeHtml(e.comment || "Entry")}</strong> [${escapeHtml((e.key || []).join(", "))}]<br>${escapeHtml(e.content || "")}</div>`).join("")}</div>`
+                : "")
+            : "<strong>Linked Lorebook:</strong> None";
+          cardEl.innerHTML =
+            `<h2>${escapeHtml(active.name)}</h2>`
+            + `<p><strong>Description:</strong> ${escapeHtml(desc)}\n`
+            + `<strong>Personality:</strong> ${escapeHtml(personality)}\n`
+            + `<strong>Scenario:</strong> ${escapeHtml(scenario)}\n`
+            + `<strong>First Message:</strong> ${escapeHtml(firstMes)}\n`
+            + `<strong>Alternate Greetings (${alts.length}):</strong> ${escapeHtml(alts.join(" | ") || "None")}\n\n`
+            + `${wbHtml}</p>`;
         }
         const chatEl = document.getElementById("st-chat-preview");
         if (chatEl) {
-          chatEl.innerHTML = st.chat.map((m) => `<div class="st-chat-msg"><strong>${m.name}</strong>${m.mes}</div>`).join("");
+          chatEl.innerHTML = st.chat.map((m) => `<div class="st-chat-msg"><strong>${escapeHtml(m.name)}</strong>${escapeHtml(m.mes)}</div>`).join("");
         }
       }
 

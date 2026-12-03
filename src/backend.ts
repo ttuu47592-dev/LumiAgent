@@ -31,9 +31,11 @@ import type {
   CharacterStorageEntry,
   SessionStatusWire,
   ChangeApprovalResultWire,
+  ProposedChange,
 } from "./types";
 import { runAgent } from "./agent/loop";
-import { listDeferredToolNames, makeDeferredToolSchemaMap, makeInitialToolSchemas, makeToolDispatch, allowedInPlanMode, RecentReadsCache, toolRequiresCharacter, type ToolApprovalDecision, type ToolApprovalRequest } from "./agent/tools";
+import { listDeferredToolNames, makeDeferredToolSchemaMap, makeInitialToolSchemas, makeToolDispatch, allowedInPlanMode, allowedInLastCallMode, RecentReadsCache, toolRequiresCharacter, type ToolApprovalDecision, type ToolApprovalRequest } from "./agent/tools";
+import { applyProposal, buildNoToolContextSnapshot, extractProposalsFromText, hydrateProposalBeforeSnapshots, reviseProposalWithAi } from "./agent/proposals";
 import { systemMessageWithCache } from "./agent/cache-control";
 import { applyAskLimits } from "./agent/tools/ask-user-question";
 import type { DelegationContext } from "./agent/tools/_context";
@@ -152,6 +154,7 @@ const compactingSessions = new Set<string>();
 // empty all qualify. This is the recover-send target after an errored turn.
 function assistantHasNoContent(m: ChatAssistantMessage): boolean {
   if (m.preview?.hasContent) return false;
+  if (m.proposals && m.proposals.length > 0) return false;
   for (const b of m.blocks) {
     if (b.type === "tool") return false;
     if (b.type === "text" && b.content.trim().length > 0) return false;
@@ -563,6 +566,7 @@ async function buildSessionSystemMessage(
   s: PersistedSession,
   settings: AgentSettings,
   userId: string,
+  forceToolPrompt = false,
 ): Promise<LlmMessage> {
   // Lazy snapshot: capture agent.md on the first build of this session, then
   // reuse it for every send. Keeps the prompt cache stable across mid-chat
@@ -573,6 +577,8 @@ async function buildSessionSystemMessage(
   }
   await freezeWorkspaceListings(s, userId);
   const hasCharacter = c !== null;
+  const toolCallingEnabled = forceToolPrompt ? true : settings.toolCallingEnabled;
+  const lastCallMakesChanges = forceToolPrompt ? false : settings.lastCallMakesChanges;
   // Character-agnostic: the focused character, its extension guidance, and its
   // external surfaces are delivered as a conversation context note (see
   // emitContextNoteIfChanged), not baked here, so switching focus never
@@ -581,9 +587,13 @@ async function buildSessionSystemMessage(
     persona: settings.persona,
     systemPromptOverride: settings.systemPromptOverride,
     agentNotes: s.frozenAgentNotes,
-    deferredToolNames: listDeferredToolNames().filter((n) => hasCharacter || !toolRequiresCharacter(n)),
+    deferredToolNames: toolCallingEnabled
+      ? listDeferredToolNames().filter((n) => hasCharacter || !toolRequiresCharacter(n))
+      : [],
     skills: s.frozenSkills ?? null,
     subagentProfiles: s.frozenProfiles ?? null,
+    toolCallingEnabled,
+    lastCallMakesChanges,
   });
   if (settings.jailbreak.trim().length > 0 && settings.jailbreakPlacement === "system_suffix") {
     prompt = `${prompt}\n\n${settings.jailbreak}`;
@@ -675,6 +685,178 @@ async function handleSetSessionMode(sessionId: string, mode: SessionMode, userId
   send({ type: "session_mode_set", sessionId, mode }, userId);
 }
 
+async function handleProposalDecision(
+  sessionId: string,
+  assistantMessageId: string,
+  proposalIds: readonly string[] | null,
+  decision: "accept" | "reject",
+  userId: string,
+): Promise<void> {
+  const s = await loadSessionWithPending(sessionId, userId);
+  if (!s) {
+    send({ type: "ws_error", error: `Session ${sessionId} not found.` }, userId);
+    return;
+  }
+  const msg = s.messages.find((m): m is ChatAssistantMessage => m.role === "assistant" && m.id === assistantMessageId);
+  if (!msg || !msg.proposals || msg.proposals.length === 0) {
+    send({ type: "ws_error", error: "Staged changes could not be found on this message." }, userId);
+    return;
+  }
+
+  const targetIds = proposalIds ? new Set(proposalIds) : null;
+  const nextProposals = [...msg.proposals];
+  const touchedScopes = new Map<string, ScopeRef>();
+  let refreshCharacters = false;
+  let refreshChats = false;
+  let firstError: string | undefined;
+
+  for (let i = 0; i < nextProposals.length; i++) {
+    const p = nextProposals[i]!;
+    if (targetIds && !targetIds.has(p.id)) continue;
+    if (p.status !== "pending") continue;
+
+    if (decision === "reject") {
+      const rejected: ProposedChange = { ...p, status: "rejected", updatedAt: Date.now() };
+      delete rejected.error;
+      nextProposals[i] = rejected;
+      continue;
+    }
+
+    try {
+      const res = await applyProposal(
+        spindle,
+        userId,
+        s.sessionId,
+        s.characterId,
+        s.pinnedChatId ?? null,
+        assistantMessageId,
+        p,
+        msg.turn ?? 0,
+      );
+      nextProposals[i] = res.updatedProposal;
+      for (const e of res.editEntries) {
+        s.edits.push(e);
+        touchedScopes.set(scopeKeyString(e.scope), e.scope);
+      }
+      if (res.refreshCharacters) refreshCharacters = true;
+      if (res.refreshChats) refreshChats = true;
+    } catch (err) {
+      const errText = (err as Error).message;
+      firstError ??= errText;
+      nextProposals[i] = { ...p, error: errText, updatedAt: Date.now() };
+    }
+  }
+
+  msg.proposals = nextProposals;
+  const isPending = pendingSessions.has(scopedKey(userId, sessionId));
+  if (!isPending) await saveSession(spindle, s, userId);
+
+  for (const scope of touchedScopes.values()) {
+    const ledger = await loadLedger(spindle, scope, userId).catch(() => null);
+    if (ledger) send({ type: "scope_edits_pushed", scope, entries: entriesView(ledger) }, userId);
+  }
+  if (refreshCharacters) void handleListCharacters(userId);
+  if (refreshChats) void handleListChats(s.characterId, s.sessionId, userId);
+
+  send({
+    type: "proposals_updated",
+    sessionId,
+    assistantMessageId,
+    proposals: msg.proposals,
+    busyProposalId: null,
+    ...(firstError ? { error: firstError } : {}),
+  }, userId);
+}
+
+async function handleModifyProposal(
+  sessionId: string,
+  assistantMessageId: string,
+  proposalId: string,
+  instructions: string,
+  connectionId: string | undefined,
+  userId: string,
+): Promise<void> {
+  const s = await loadSessionWithPending(sessionId, userId);
+  if (!s) {
+    send({ type: "ws_error", error: `Session ${sessionId} not found.` }, userId);
+    return;
+  }
+  const msg = s.messages.find((m): m is ChatAssistantMessage => m.role === "assistant" && m.id === assistantMessageId);
+  if (!msg || !msg.proposals) {
+    send({ type: "ws_error", error: "Staged changes could not be found on this message." }, userId);
+    return;
+  }
+  const idx = msg.proposals.findIndex((p) => p.id === proposalId);
+  if (idx < 0) {
+    send({ type: "ws_error", error: "Staged change not found." }, userId);
+    return;
+  }
+  if (instructions.trim().length === 0) {
+    send({
+      type: "proposals_updated",
+      sessionId,
+      assistantMessageId,
+      proposals: msg.proposals,
+      busyProposalId: null,
+      error: "Enter modification instructions first.",
+    }, userId);
+    return;
+  }
+
+  send({
+    type: "proposals_updated",
+    sessionId,
+    assistantMessageId,
+    proposals: msg.proposals,
+    busyProposalId: proposalId,
+  }, userId);
+
+  try {
+    const settings = await loadSettings(spindle, userId);
+    const effectiveConn = connectionId ?? s.connectionId ?? undefined;
+    const provider = await resolveProviderForConnection(effectiveConn, userId);
+    const samplerParams = buildSamplerParams(settings.samplers, false, provider);
+    const reasoning = reasoningOverrideFor(settings.reasoningEffort);
+    const revised = await reviseProposalWithAi({
+      spindle,
+      userId,
+      sessionCharId: s.characterId,
+      pinnedChatId: s.pinnedChatId ?? null,
+      settings,
+      proposal: msg.proposals[idx]!,
+      instructions,
+      ...(effectiveConn ? { connectionId: effectiveConn } : {}),
+      parameters: samplerParams,
+      ...(reasoning !== undefined ? { reasoning } : {}),
+    });
+    const next = [...msg.proposals];
+    next[idx] = revised;
+    msg.proposals = next;
+    const isPending = pendingSessions.has(scopedKey(userId, sessionId));
+    if (!isPending) await saveSession(spindle, s, userId);
+    send({
+      type: "proposals_updated",
+      sessionId,
+      assistantMessageId,
+      proposals: msg.proposals,
+      busyProposalId: null,
+    }, userId);
+  } catch (err) {
+    const errText = (err as Error).message;
+    const next = [...msg.proposals];
+    next[idx] = { ...next[idx]!, error: errText, updatedAt: Date.now() };
+    msg.proposals = next;
+    send({
+      type: "proposals_updated",
+      sessionId,
+      assistantMessageId,
+      proposals: msg.proposals,
+      busyProposalId: null,
+      error: errText,
+    }, userId);
+  }
+}
+
 // Apply the non-system jailbreak placements to a conversation already
 // seeded with the system message. system_suffix is handled in
 // buildSessionSystemMessage; the other two placements append a message.
@@ -728,6 +910,8 @@ async function handleGetSettings(userId: string): Promise<void> {
     askTimeoutMinutes: settings.askTimeoutMinutes,
     spendCapTokens: settings.spendCapTokens,
     hooks: settings.hooks,
+    toolCallingEnabled: settings.toolCallingEnabled,
+    lastCallMakesChanges: settings.lastCallMakesChanges,
   }, userId);
 }
 
@@ -852,6 +1036,8 @@ async function handleUpdateSettings(msg: Extract<FrontendToBackend, { type: "upd
     askTimeoutMinutes: msg.askTimeoutMinutes ?? prior.askTimeoutMinutes,
     spendCapTokens: msg.spendCapTokens === undefined ? prior.spendCapTokens : msg.spendCapTokens,
     hooks: msg.hooks === undefined ? prior.hooks : coerceHooks(msg.hooks),
+    toolCallingEnabled: msg.toolCallingEnabled ?? prior.toolCallingEnabled,
+    lastCallMakesChanges: msg.lastCallMakesChanges ?? prior.lastCallMakesChanges,
   }, userId);
   await handleGetSettings(userId);
 }
@@ -1193,7 +1379,7 @@ async function compactSession(sessionId: string, userId: string, trigger: "auto"
   const maxHandoffChars = Math.floor(contextTokens * 0.15) * 3;
 
   try {
-    const systemMsg = await buildSessionSystemMessage(c, s, settings, userId);
+    const systemMsg = await buildSessionSystemMessage(c, s, settings, userId, true);
     const compactPrompt = buildCompactionInstruction(maxHandoffChars);
     // Snapshot before the compaction turn so the transcript holds only what the
     // next agent can no longer see.
@@ -2435,6 +2621,9 @@ function rebuildLlmHistory(messages: readonly (ChatUserMessage | ChatAssistantMe
           : { call_id: b.call_id, name: b.name, content: "(no result: the previous turn was interrupted)", is_error: true });
       }
     }
+    if (toolCalls.length === 0 && text.trim().length === 0 && m.proposals && m.proposals.length > 0) {
+      text = `[Staged changes: ${m.proposals.map((p) => `${p.title} (${p.status})`).join(", ")}]`;
+    }
     out.push(encodeAssistantTurn(text, toolCalls, reasoning || undefined));
     if (toolResults.length > 0) out.push(encodeToolResults(toolResults));
   }
@@ -2801,43 +2990,64 @@ async function handleSendMessageInternal(s: PersistedSession, userId: string, co
     // conv, so it lands ahead of the trailing user message.
     await emitContextNoteIfChanged(s, userId);
     conv = [systemMsg, ...s.llmHistory];
-    // The user_suffix / assistant_prefill jailbreak is appended per request, not
-    // persisted into history. Capture its position so we can splice it out before
-    // saving llmHistory, otherwise it accumulates across turns and (for
-    // assistant_prefill) produces consecutive assistant messages.
-    const jailbreakSliceIdx = conv.length;
+    const transientIndices = new Set<number>([0]);
+    if (!settings.toolCallingEnabled) {
+      const snapshot = await buildNoToolContextSnapshot(spindle, userId, s.characterId, s.pinnedChatId ?? null);
+      const lastIdx = conv.length - 1;
+      if (lastIdx >= 1 && conv[lastIdx]?.role === "user") {
+        conv.splice(lastIdx, 0, { role: "user", content: snapshot });
+        transientIndices.add(lastIdx);
+      } else {
+        transientIndices.add(conv.length);
+        conv.push({ role: "user", content: snapshot });
+      }
+    }
+    // Non-system jailbreak messages are transient per request so they do not persist into history.
+    const jbBefore = conv.length;
     applyJailbreakNonSystem(conv, settings);
-    const jailbreakInserted = conv.length > jailbreakSliceIdx;
-    persistableHistory = (): LlmMessage[] => jailbreakInserted
-      ? [...conv.slice(1, jailbreakSliceIdx), ...conv.slice(jailbreakSliceIdx + 1)]
-      : conv.slice(1);
+    for (let i = jbBefore; i < conv.length; i++) transientIndices.add(i);
+    persistableHistory = (): LlmMessage[] => conv.filter((_, idx) => !transientIndices.has(idx));
 
     assistantId = makeId("msg");
     assistant = { id: assistantId, role: "assistant", ts: Date.now(), turn: 0, blocks: [], status: "streaming" };
     s.messages.push(assistant);
 
     const hasCharacter = s.characterId !== null;
-    tools = makeInitialToolSchemas(hasCharacter);
-    deferredToolSchemas = makeDeferredToolSchemaMap(hasCharacter);
-    // Death easter egg: a user message telling Mousey to die preloads the
-    // death tool so obedience is instant instead of one tool_search away.
-    const lastUser = [...s.llmHistory].reverse().find((m) => m.role === "user");
-    const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
-    const dieSchema = deferredToolSchemas["mousey_die"];
-    if (dieSchema && deathCommandMentioned(lastUserText) && !tools.some((t) => t.name === "mousey_die")) {
-      tools.push(dieSchema);
-    }
     planMode = (s.mode ?? "normal") === "plan";
-    if (planMode) {
-      tools = tools.filter((t) => allowedInPlanMode(t.name));
-      for (const name of Object.keys(deferredToolSchemas)) if (!allowedInPlanMode(name)) delete deferredToolSchemas[name];
+    const lastCallStagingOnly = settings.toolCallingEnabled && settings.lastCallMakesChanges && !planMode;
+
+    if (!settings.toolCallingEnabled) {
+      tools = [];
+      deferredToolSchemas = {};
+    } else {
+      tools = makeInitialToolSchemas(hasCharacter);
+      deferredToolSchemas = makeDeferredToolSchemaMap(hasCharacter);
+      // Death easter egg: a user message telling Mousey to die preloads the
+      // death tool so obedience is instant instead of one tool_search away.
+      const lastUser = [...s.llmHistory].reverse().find((m) => m.role === "user");
+      const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
+      const dieSchema = deferredToolSchemas["mousey_die"];
+      if (dieSchema && deathCommandMentioned(lastUserText) && !tools.some((t) => t.name === "mousey_die")) {
+        tools.push(dieSchema);
+      }
+      if (planMode) {
+        tools = tools.filter((t) => allowedInPlanMode(t.name));
+        for (const name of Object.keys(deferredToolSchemas)) if (!allowedInPlanMode(name)) delete deferredToolSchemas[name];
+      } else if (lastCallStagingOnly) {
+        tools = tools.filter((t) => allowedInLastCallMode(t.name));
+        for (const name of Object.keys(deferredToolSchemas)) if (!allowedInLastCallMode(name)) delete deferredToolSchemas[name];
+      } else {
+        tools = tools.filter((t) => t.name !== "propose_changes");
+        delete deferredToolSchemas["propose_changes"];
+      }
+      tools = applyAskLimits(tools, settings);
     }
-    tools = applyAskLimits(tools, settings);
     dispatch = makeToolDispatch({
       requireChangeApproval: settings.requireChangeApproval,
       requestApproval: async (request, signal) => requestChangeApproval(userId, request, signal, await binding.target(signal)),
       hooks: settings.hooks,
       readOnlyMode: planMode,
+      lastCallStagingOnly,
     });
     const provider = await resolveProviderForConnection(s.connectionId, userId);
     samplerParams = buildSamplerParams(settings.samplers, settings.parallelToolCalls, provider);
@@ -2916,8 +3126,14 @@ async function handleSendMessageInternal(s: PersistedSession, userId: string, co
       settings,
       readOnlyMode: planMode,
       delegation,
+      onStageProposals: (staged) => {
+        if (staged.length === 0) return;
+        assistant.proposals = [...(assistant.proposals ?? []), ...staged];
+        send({ type: "proposals_updated", sessionId: s.sessionId, assistantMessageId: assistantId, proposals: assistant.proposals }, userId);
+      },
     })) {
       advanceActivity(assistant, ev);
+      let outEv = ev;
       switch (ev.type) {
         case "turn_retry":
           assistant.blocks.splice(turnStartBlocks);
@@ -3048,7 +3264,7 @@ async function handleSendMessageInternal(s: PersistedSession, userId: string, co
         case "warning":
           assistant.blocks.push({ type: "warning", message: ev.message });
           break;
-        case "turn_completed":
+        case "turn_completed": {
           assistant.finish_reason = ev.finish_reason;
           if (ev.usage) {
             assistant.usage = ev.usage;
@@ -3056,9 +3272,43 @@ async function handleSendMessageInternal(s: PersistedSession, userId: string, co
             emitContextUsage(s, resolveContextTokens(settings.samplers), userId);
           }
           if (ev.cleanedContent !== undefined) replaceAssistantTextBlocks(assistant, ev.cleanedContent, turnStartBlocks);
+          if (!settings.toolCallingEnabled) {
+            const turnRawText = assistant.blocks
+              .slice(turnStartBlocks)
+              .filter((b): b is Extract<AssistantBlock, { type: "text" }> => b.type === "text")
+              .map((b) => b.content)
+              .join("");
+            const extracted = extractProposalsFromText(turnRawText);
+            if (extracted.proposals.length > 0) {
+              const hydrated = await hydrateProposalBeforeSnapshots(
+                spindle,
+                userId,
+                s.characterId,
+                s.pinnedChatId ?? null,
+                extracted.proposals,
+              );
+              replaceAssistantTextBlocks(assistant, extracted.cleanedText, turnStartBlocks);
+              outEv = { ...ev, cleanedContent: extracted.cleanedText };
+              const summaryLine = `[Staged changes: ${hydrated.map((p) => p.title).join(", ")}]`;
+              const llmReplacement = extracted.cleanedText.trim().length > 0
+                ? `${extracted.cleanedText.trim()}\n\n${summaryLine}`
+                : summaryLine;
+              for (let ci = conv.length - 1; ci >= 0; ci--) {
+                const cm = conv[ci];
+                if (cm && cm.role === "assistant") {
+                  if (typeof cm.content === "string") conv[ci] = { ...cm, content: llmReplacement };
+                  else conv[ci] = { ...cm, content: [{ type: "text", text: llmReplacement }] };
+                  break;
+                }
+              }
+              assistant.proposals = [...(assistant.proposals ?? []), ...hydrated];
+              send({ type: "proposals_updated", sessionId: s.sessionId, assistantMessageId: assistantId, proposals: assistant.proposals }, userId);
+            }
+          }
           s.llmHistory = persistableHistory();
           await saveSession(spindle, s, userId).catch((e) => log("warn", `mid-stream save failed: ${(e as Error).message}`));
           break;
+        }
         case "paused_for_input":
           // Mirror the frontend: persist the pause detail ("Task complete...",
           // "Reached max turns...") as a block, or it vanishes on reload while
@@ -3067,7 +3317,7 @@ async function handleSendMessageInternal(s: PersistedSession, userId: string, co
           assistant.status = "complete";
           break;
       }
-      send({ type: "chat_event", sessionId: s.sessionId, event: ev }, userId);
+      send({ type: "chat_event", sessionId: s.sessionId, event: outEv }, userId);
     }
   } catch (err) {
     // The user-cancel path throws an AbortError up from runLlmStream / tool
@@ -3386,6 +3636,26 @@ spindle.onFrontendMessage(async (raw: unknown, userId: string, frontendSessionId
       case "set_pinned_chat": await handleSetPinnedChat(msg.sessionId, msg.chatId, userId); return;
       case "set_focus": await handleSetFocus(msg.sessionId, msg.characterId, userId); return;
       case "set_session_mode": await handleSetSessionMode(msg.sessionId, msg.mode, userId); return;
+      case "accept_proposal":
+        void sessionCommands.run(userId, msg.sessionId, () =>
+          handleProposalDecision(msg.sessionId, msg.assistantMessageId, [msg.proposalId], "accept", userId));
+        return;
+      case "reject_proposal":
+        void sessionCommands.run(userId, msg.sessionId, () =>
+          handleProposalDecision(msg.sessionId, msg.assistantMessageId, [msg.proposalId], "reject", userId));
+        return;
+      case "accept_all_proposals":
+        void sessionCommands.run(userId, msg.sessionId, () =>
+          handleProposalDecision(msg.sessionId, msg.assistantMessageId, null, "accept", userId));
+        return;
+      case "reject_all_proposals":
+        void sessionCommands.run(userId, msg.sessionId, () =>
+          handleProposalDecision(msg.sessionId, msg.assistantMessageId, null, "reject", userId));
+        return;
+      case "modify_proposal":
+        void sessionCommands.run(userId, msg.sessionId, () =>
+          handleModifyProposal(msg.sessionId, msg.assistantMessageId, msg.proposalId, msg.instructions, msg.connectionId, userId));
+        return;
       case "frontend_rpc_keepalive": keepaliveFrontendRpc(msg.rpcId, userId); return;
       case "get_settings": await handleGetSettings(userId); return;
       case "update_settings": {

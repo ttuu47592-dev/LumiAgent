@@ -41,6 +41,8 @@ export interface ToolDispatchOptions {
   readonly hooks?: readonly HookRule[];
   // Plan mode: any call that is not read-only is refused before it runs.
   readonly readOnlyMode?: boolean;
+  // Last-call staging mode: allow read tools plus propose_changes only.
+  readonly lastCallStagingOnly?: boolean;
 }
 
 // Group calls carry the action in args, so the read-only answer depends on
@@ -53,9 +55,14 @@ export function isReadOnlyCall(toolName: string, parsedArgs: Record<string, unkn
 }
 
 const PLAN_MODE_ALWAYS_ALLOWED: ReadonlySet<string> = new Set(["delegate", "tool_search", "todo_write", "ask_user_question", "finish", "remember_note"]);
+const LAST_CALL_MODE_ALWAYS_ALLOWED: ReadonlySet<string> = new Set(["tool_search", "todo_write", "ask_user_question", "finish", "remember_note", "propose_changes"]);
 
 export function allowedInPlanMode(toolName: string): boolean {
   return PLAN_MODE_ALWAYS_ALLOWED.has(toolName) || isToolGroup(toolName) || isReadOnlyTool(toolName);
+}
+
+export function allowedInLastCallMode(toolName: string): boolean {
+  return LAST_CALL_MODE_ALWAYS_ALLOWED.has(toolName) || isToolGroup(toolName) || isReadOnlyTool(toolName);
 }
 
 // In no-character sessions, drop tools whose execution is character-bound so
@@ -133,6 +140,9 @@ export function makeToolDispatch(options: ToolDispatchOptions = {}): Record<stri
       const parsedArgs = parsed.data as Record<string, unknown>;
       if ((options.readOnlyMode === true || ctx.readOnlyMode === true) && !PLAN_MODE_ALWAYS_ALLOWED.has(tool.name) && !isReadOnlyCall(tool.name, parsedArgs)) {
         return { content: `Error: [PLAN_MODE] '${tool.name}' would change state and plan mode is on. Describe the change you would make instead, the user will switch modes to apply it.`, isError: true };
+      }
+      if (options.lastCallStagingOnly === true && !LAST_CALL_MODE_ALWAYS_ALLOWED.has(tool.name) && !isReadOnlyCall(tool.name, parsedArgs)) {
+        return { content: `Error: [LAST_CALL_MODE] '${tool.name}' cannot mutate directly because Last-call change mode is active. Use read tools to gather details, then submit all edits together in a single \`propose_changes\` call as your final step.`, isError: true };
       }
       const hooks = options.hooks ?? [];
       let hookApproval: HookRule | null = null;

@@ -316,6 +316,133 @@ export interface AssistantActivity {
   observedAt?: number;
 }
 
+export type ProposalStatus = "pending" | "accepted" | "rejected";
+
+export type ProposedCharacterFieldName =
+  | "name"
+  | "description"
+  | "personality"
+  | "scenario"
+  | "first_mes"
+  | "mes_example"
+  | "system_prompt"
+  | "post_history_instructions"
+  | "creator_notes"
+  | "creator"
+  | "character_version"
+  | "tags"
+  | "world_book_ids";
+
+export interface ProposedWorldBookEntryDraft {
+  readonly comment?: string;
+  readonly key: readonly string[];
+  readonly keysecondary?: readonly string[];
+  readonly content: string;
+  readonly constant?: boolean;
+  readonly selective?: boolean;
+  readonly disabled?: boolean;
+  readonly position?: number;
+  readonly depth?: number;
+  readonly order_value?: number;
+  readonly probability?: number;
+  readonly use_probability?: boolean;
+  readonly case_sensitive?: boolean;
+  readonly match_whole_words?: boolean;
+  readonly use_regex?: boolean;
+  readonly selective_logic?: number;
+  readonly group_name?: string;
+  readonly role?: string | null;
+}
+
+export type ProposedChangePayload =
+  | {
+      readonly kind: "character_field";
+      readonly characterId?: string;
+      readonly characterName?: string;
+      readonly field: ProposedCharacterFieldName;
+      readonly value: string | readonly string[];
+      readonly before?: string | readonly string[];
+    }
+  | {
+      readonly kind: "alternate_greeting";
+      readonly characterId?: string;
+      readonly characterName?: string;
+      readonly op: "create" | "update" | "delete";
+      readonly index?: number;
+      readonly value?: string;
+      readonly before?: string;
+    }
+  | {
+      readonly kind: "world_book_create";
+      readonly name: string;
+      readonly description?: string;
+      readonly attachScope?: "character" | "chat" | "global" | "none";
+      readonly targetId?: string;
+      readonly entries?: readonly ProposedWorldBookEntryDraft[];
+    }
+  | {
+      readonly kind: "world_book_update";
+      readonly bookId: string;
+      readonly name?: string;
+      readonly description?: string;
+      readonly before?: { readonly name?: string; readonly description?: string };
+    }
+  | {
+      readonly kind: "world_book_attach";
+      readonly bookId: string;
+      readonly scope: "character" | "chat" | "global";
+      readonly action: "attach" | "detach";
+      readonly targetId?: string;
+    }
+  | {
+      readonly kind: "world_book_entry_create";
+      readonly bookId: string;
+      readonly bookName?: string;
+      readonly entry: ProposedWorldBookEntryDraft;
+    }
+  | {
+      readonly kind: "world_book_entry_update";
+      readonly entryId?: string;
+      readonly bookId?: string;
+      readonly bookName?: string;
+      readonly matchCommentOrKey?: string;
+      readonly patch: Readonly<Record<string, unknown>>;
+      readonly before?: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly kind: "world_book_entry_delete";
+      readonly entryId: string;
+      readonly bookId?: string;
+      readonly label?: string;
+      readonly before?: string;
+    }
+  | {
+      readonly kind: "chat_message_append";
+      readonly chatId?: string;
+      readonly name?: string;
+      readonly content: string;
+      readonly asSwipe?: boolean;
+      readonly targetMessageId?: string;
+    }
+  | {
+      readonly kind: "chat_message_update";
+      readonly chatId?: string;
+      readonly messageId: string;
+      readonly content: string;
+      readonly name?: string;
+      readonly before?: string;
+    };
+
+export type ProposedChange = ProposedChangePayload & {
+  readonly id: string;
+  status: ProposalStatus;
+  readonly title: string;
+  readonly summary?: string;
+  appliedEditIds?: readonly string[];
+  error?: string;
+  updatedAt?: number;
+};
+
 export interface ChatAssistantMessage {
   compaction?: boolean;
   activity?: AssistantActivity | undefined;
@@ -327,6 +454,7 @@ export interface ChatAssistantMessage {
   readonly ts: number;
   turn: number;
   blocks: AssistantBlock[];
+  proposals?: ProposedChange[];
   finish_reason?: string;
   usage?: { prompt: number; completion: number; total: number; estimated?: boolean } | undefined;
   status: "streaming" | "complete" | "cancelled" | "errored";
@@ -440,8 +568,13 @@ export type FrontendToBackend =
   | { type: "set_pinned_chat"; sessionId: string; chatId: string | null }
   | { type: "set_focus"; sessionId: string; characterId: string | null }
   | { type: "get_settings" }
-  | { type: "update_settings"; requestId?: string; persona: string; systemPromptOverride: string | null; samplers: Readonly<Record<string, number | null>>; jailbreak: string; jailbreakPlacement: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes: number | null; toolOutputCapTokens: number | null; cacheMode?: "off" | "system_only" | "full"; parallelToolCalls?: boolean; streamResponses?: boolean; autoCompaction?: boolean; autoRetries?: number; tpmLimit?: number | null; rpmLimit?: number | null; debugLogging?: boolean; requireChangeApproval?: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("./agent/hooks").HookRule[] }
+  | { type: "update_settings"; requestId?: string; persona: string; systemPromptOverride: string | null; samplers: Readonly<Record<string, number | null>>; jailbreak: string; jailbreakPlacement: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes: number | null; toolOutputCapTokens: number | null; cacheMode?: "off" | "system_only" | "full"; parallelToolCalls?: boolean; toolCallingEnabled?: boolean; lastCallMakesChanges?: boolean; streamResponses?: boolean; autoCompaction?: boolean; autoRetries?: number; tpmLimit?: number | null; rpmLimit?: number | null; debugLogging?: boolean; requireChangeApproval?: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("./agent/hooks").HookRule[] }
   | { type: "set_session_mode"; sessionId: string; mode: SessionMode }
+  | { type: "accept_proposal"; sessionId: string; assistantMessageId: string; proposalId: string }
+  | { type: "reject_proposal"; sessionId: string; assistantMessageId: string; proposalId: string }
+  | { type: "modify_proposal"; sessionId: string; assistantMessageId: string; proposalId: string; instructions: string; connectionId?: string | undefined }
+  | { type: "accept_all_proposals"; sessionId: string; assistantMessageId: string }
+  | { type: "reject_all_proposals"; sessionId: string; assistantMessageId: string }
   | { type: "frontend_rpc_keepalive"; rpcId: string }
   | { type: "get_ui_prefs" }
   | { type: "update_ui_prefs"; connectionId: string | null; lastSessionId: string | null; tutorialSeen?: boolean; mouseyDead?: boolean; meetPromptShown?: boolean; tutorialDone?: boolean }
@@ -503,8 +636,9 @@ export type BackendMessage =
   | { type: "focus_set"; sessionId: string; characterId: string | null; characterName: string; pinnedChatId: string | null }
   | { type: "focus_rejected"; sessionId: string; reason: string }
   | { type: "settings_saved"; requestId: string; error?: string }
-  | { type: "settings_pushed"; persona: string; systemPromptOverride: string | null; defaultPersona: string; defaultSystemPromptBody: string; samplers: Readonly<Record<string, number | null>>; jailbreak: string; jailbreakPlacement: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes: number | null; workspaceCapDefaultBytes: number; workspaceFileCapBytes: number; toolOutputCapTokens: number | null; toolOutputCapDefaultTokens: number; cacheMode: "off" | "system_only" | "full"; parallelToolCalls: boolean; streamResponses?: boolean; autoCompaction: boolean; autoRetries: number; tpmLimit: number | null; rpmLimit: number | null; debugLogging: boolean; requireChangeApproval: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("./agent/hooks").HookRule[] }
+  | { type: "settings_pushed"; persona: string; systemPromptOverride: string | null; defaultPersona: string; defaultSystemPromptBody: string; samplers: Readonly<Record<string, number | null>>; jailbreak: string; jailbreakPlacement: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes: number | null; workspaceCapDefaultBytes: number; workspaceFileCapBytes: number; toolOutputCapTokens: number | null; toolOutputCapDefaultTokens: number; cacheMode: "off" | "system_only" | "full"; parallelToolCalls: boolean; toolCallingEnabled?: boolean; lastCallMakesChanges?: boolean; streamResponses?: boolean; autoCompaction: boolean; autoRetries: number; tpmLimit: number | null; rpmLimit: number | null; debugLogging: boolean; requireChangeApproval: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("./agent/hooks").HookRule[] }
   | { type: "session_mode_set"; sessionId: string; mode: SessionMode }
+  | { type: "proposals_updated"; sessionId: string; assistantMessageId: string; proposals: readonly ProposedChange[]; busyProposalId?: string | null; error?: string }
   | { type: "subagent_event"; sessionId: string; callId: string; event: SubagentProgressEvent }
   | { type: "ui_prefs_pushed"; connectionId: string | null; lastSessionId: string | null; tutorialSeen: boolean; mouseyDead: boolean; meetPromptShown: boolean; tutorialDone: boolean }
   | { type: "edit_content"; requestId: string; detail: { content: string; total: number } | null }

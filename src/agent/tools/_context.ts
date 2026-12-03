@@ -57,6 +57,8 @@ export interface ToolCtx {
   readonly contextTokens: number;
   readonly recentReads: RecentReadsCache;
   setFinished(summary: string): void;
+  stopAfterTurn?(): void;
+  stageProposals?(proposals: readonly import("../../types").ProposedChange[]): void;
   pushEdit(record: EditRecord): void;
   // Write-ahead durability hook for tools whose host mutations span multiple
   // scopes. Optional at the type boundary so synthetic contexts remain small;

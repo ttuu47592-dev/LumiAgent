@@ -2596,6 +2596,190 @@ ${LOADERS_CSS}
 }
 .la-mousey-bubble[hidden] { display: none; }
 @keyframes la-bubble-pop { from { opacity: 0; transform: translateY(4px) scale(0.95); } to { opacity: 1; transform: none; } }
+
+/* Staged proposals card */
+.la-proposals-card {
+  margin-top: 10px;
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-md);
+  background: var(--lumiverse-bg-dark);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.la-proposals-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.la-proposals-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--lumiverse-text);
+}
+.la-proposals-count {
+  font-size: 11px;
+  color: var(--lumiverse-text-muted);
+}
+.la-proposals-batch {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.la-proposals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.la-proposal-item {
+  border: 1px solid var(--lumiverse-border-light);
+  border-radius: var(--lumiverse-radius-sm);
+  background: var(--lumiverse-bg-elevated);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.la-proposal-item.is-accepted {
+  border-color: var(--lumiverse-success, #4caf50);
+}
+.la-proposal-item.is-rejected {
+  opacity: 0.6;
+}
+.la-proposal-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.la-proposal-kind {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--lumiverse-primary-text);
+  background: var(--lumiverse-primary-015);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.la-proposal-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lumiverse-text);
+}
+.la-proposal-badge {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.la-proposal-badge.is-pending {
+  color: var(--lumiverse-text-muted);
+  background: var(--lumiverse-bg-hover);
+}
+.la-proposal-badge.is-busy {
+  color: var(--lumiverse-primary-text);
+  background: var(--lumiverse-primary-015);
+}
+.la-proposal-badge.is-accepted {
+  color: var(--lumiverse-success, #4caf50);
+  background: var(--lumiverse-success-015);
+}
+.la-proposal-badge.is-rejected {
+  color: var(--lumiverse-danger, #e05555);
+  background: var(--lumiverse-danger-015);
+}
+.la-proposal-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.la-proposal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.la-proposal-chip {
+  font-size: 11px;
+  font-family: var(--lumiverse-font-mono);
+  color: var(--lumiverse-text-muted);
+  background: var(--lumiverse-bg-dark);
+  border: 1px solid var(--lumiverse-border-light);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.la-proposal-text {
+  margin: 0;
+  padding: 7px 9px;
+  background: var(--lumiverse-bg-dark);
+  border: 1px solid var(--lumiverse-border-light);
+  border-radius: var(--lumiverse-radius-sm);
+  font-family: var(--lumiverse-font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--lumiverse-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.la-proposal-subentry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--lumiverse-border);
+}
+.la-proposal-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.la-proposal-diff-stat {
+  font-size: 10.5px;
+  color: var(--lumiverse-text-dim);
+  font-family: var(--lumiverse-font-mono);
+}
+.la-proposal-error {
+  font-size: 11.5px;
+  color: var(--lumiverse-danger, #e05555);
+  background: var(--lumiverse-danger-015);
+  border-radius: var(--lumiverse-radius-sm);
+  padding: 5px 8px;
+}
+.la-proposal-modify {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+.la-proposal-modify-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--lumiverse-bg-dark);
+  color: var(--lumiverse-text);
+  border: 1px solid var(--lumiverse-border);
+  border-radius: var(--lumiverse-radius-sm);
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+}
+.la-proposal-modify-input:focus {
+  outline: none;
+  border-color: var(--lumiverse-primary-muted);
+}
+.la-proposal-modify-actions,
+.la-proposal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 ${MESSAGE_STYLES}
 ${APP_STYLES}
 `;

@@ -63,7 +63,7 @@ export function projectMessage(message: ChatMessage): ChatMessage {
     if (content.length < block.content.length) truncatedTextBlocks.push(start + index);
     return { ...block, content };
   });
-  return { ...message, activity: activitySnapshot(message.activity), blocks, preview: { truncated, truncatedTextBlocks, blocksBefore: start, toolCount: message.blocks.reduce((count, block) => count + (block.type === "tool" ? 1 : 0), 0), hasContent: message.blocks.some(block => block.type === "tool" || (block.type === "text" && /\S/.test(block.content))) } };
+  return { ...message, activity: activitySnapshot(message.activity), blocks, preview: { truncated, truncatedTextBlocks, blocksBefore: start, toolCount: message.blocks.reduce((count, block) => count + (block.type === "tool" ? 1 : 0), 0), hasContent: message.blocks.some(block => block.type === "tool" || (block.type === "text" && /\S/.test(block.content))) || (message.proposals !== undefined && message.proposals.length > 0) } };
 }
 
 export function projectAgentEvent(event: AgentEvent): AgentEvent {

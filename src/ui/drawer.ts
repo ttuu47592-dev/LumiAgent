@@ -111,7 +111,7 @@ interface UiState {
   scopeLedgers: Map<string, readonly EditLogEntry[]>;
   chatsForCharacter: ChatSummary[];
   pinnedChatId: string | null;
-  settings: { persona: string; systemPromptOverride: string | null; defaultPersona: string; defaultSystemPromptBody?: string; samplers?: Readonly<Record<string, number | null>>; jailbreak?: string; jailbreakPlacement?: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes?: number | null; workspaceCapDefaultBytes?: number; workspaceFileCapBytes?: number; toolOutputCapTokens?: number | null; toolOutputCapDefaultTokens?: number; cacheMode?: "off" | "system_only" | "full"; parallelToolCalls?: boolean; streamResponses?: boolean; autoCompaction?: boolean; autoRetries?: number; tpmLimit?: number | null; rpmLimit?: number | null; debugLogging?: boolean; requireChangeApproval?: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("../agent/hooks").HookRule[] } | null;
+  settings: { persona: string; systemPromptOverride: string | null; defaultPersona: string; defaultSystemPromptBody?: string; samplers?: Readonly<Record<string, number | null>>; jailbreak?: string; jailbreakPlacement?: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes?: number | null; workspaceCapDefaultBytes?: number; workspaceFileCapBytes?: number; toolOutputCapTokens?: number | null; toolOutputCapDefaultTokens?: number; cacheMode?: "off" | "system_only" | "full"; parallelToolCalls?: boolean; toolCallingEnabled?: boolean; lastCallMakesChanges?: boolean; streamResponses?: boolean; autoCompaction?: boolean; autoRetries?: number; tpmLimit?: number | null; rpmLimit?: number | null; debugLogging?: boolean; requireChangeApproval?: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("../agent/hooks").HookRule[] } | null;
   pendingPinChatId: string | null;
   // Single-shot, reset after consume so a later list_chats won't re-pin after the user explicitly unpinned.
   autoPinNeeded: boolean;
@@ -200,6 +200,8 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
   root.setAttribute('data-lumiagent-capture-exclude', '');
   root.classList.add("la-drawer");
   const changeApprovals = createChangeApprovalController(ctx);
+  const busyProposalIds = new Map<string, string | null>();
+  const proposalDrafts = new Map<string, string>();
 
   const state: UiState = {
     characters: [],
@@ -1555,6 +1557,32 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
         sendBackend({ type: "fork_session", sourceSessionId: state.sessionId, messageId });
       },
       isPreCompaction: (messageTs: number) => state.compactedAt !== null && messageTs < state.compactedAt,
+      onAcceptProposal: async (assistantMessageId: string, proposalId: string) => {
+        if (!state.sessionId) return;
+        sendBackend({ type: "accept_proposal", sessionId: state.sessionId, assistantMessageId, proposalId });
+      },
+      onRejectProposal: async (assistantMessageId: string, proposalId: string) => {
+        if (!state.sessionId) return;
+        sendBackend({ type: "reject_proposal", sessionId: state.sessionId, assistantMessageId, proposalId });
+      },
+      onModifyProposal: async (assistantMessageId: string, proposalId: string, instructions: string) => {
+        if (!state.sessionId) return;
+        sendBackend(withConnection({ type: "modify_proposal", sessionId: state.sessionId, assistantMessageId, proposalId, instructions }));
+      },
+      onAcceptAllProposals: async (assistantMessageId: string) => {
+        if (!state.sessionId) return;
+        sendBackend({ type: "accept_all_proposals", sessionId: state.sessionId, assistantMessageId });
+      },
+      onRejectAllProposals: async (assistantMessageId: string) => {
+        if (!state.sessionId) return;
+        sendBackend({ type: "reject_all_proposals", sessionId: state.sessionId, assistantMessageId });
+      },
+      getBusyProposalId: (assistantMessageId: string) => busyProposalIds.get(assistantMessageId) ?? null,
+      getProposalDraft: (proposalId: string) => proposalDrafts.get(proposalId),
+      setProposalDraft: (proposalId: string, text: string | null) => {
+        if (text === null) proposalDrafts.delete(proposalId);
+        else proposalDrafts.set(proposalId, text);
+      },
     };
   }
 
@@ -2109,6 +2137,31 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
 
     wrap.appendChild(el("hr", "la-settings-divider"));
 
+    wrap.appendChild(el("label", "la-settings-label", "Tool calling & staged changes"));
+    wrap.appendChild(el("div", "la-settings-hint", "Disable tool calling for normal conversational chat where explicit edit requests return ready-to-review changes in one go. Or keep tools on and enable Last call makes changes to review all edits before they apply."));
+    const toolCallingRow = el("div", "la-settings-row");
+    toolCallingRow.append(el("label", "la-settings-row-label", "Enable tool calling"));
+    const toolCallingInput = document.createElement("input");
+    toolCallingInput.type = "checkbox";
+    toolCallingInput.className = "la-checkbox";
+    toolCallingRow.appendChild(toolCallingInput);
+    wrap.appendChild(toolCallingRow);
+
+    const lastCallChangesRow = el("div", "la-settings-row");
+    lastCallChangesRow.append(el("label", "la-settings-row-label", "Last call makes changes"));
+    const lastCallChangesInput = document.createElement("input");
+    lastCallChangesInput.type = "checkbox";
+    lastCallChangesInput.className = "la-checkbox";
+    lastCallChangesRow.appendChild(lastCallChangesInput);
+    wrap.appendChild(lastCallChangesRow);
+    const syncLastCallState = (): void => {
+      const enabled = toolCallingInput.checked;
+      lastCallChangesInput.disabled = !enabled;
+      lastCallChangesRow.style.opacity = enabled ? "" : "0.55";
+    };
+
+    wrap.appendChild(el("hr", "la-settings-divider"));
+
     wrap.appendChild(el("label", "la-settings-label", "Change approval"));
     wrap.appendChild(el("div", "la-settings-hint", "Pause before each card, chat, lorebook, regex, external-provider, or workspace write so you can approve or reject it."));
     const changeApprovalRow = el("div", "la-settings-row");
@@ -2419,6 +2472,9 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
       reasoningSelect.value = s.reasoningEffort ?? "inherit";
       streamInput.checked = s.streamResponses ?? true;
       parallelToolsInput.checked = s.parallelToolCalls ?? true;
+      toolCallingInput.checked = s.toolCallingEnabled ?? true;
+      lastCallChangesInput.checked = s.lastCallMakesChanges ?? false;
+      syncLastCallState();
       autoCompactionInput.checked = s.autoCompaction ?? true;
       debugLogInput.checked = s.debugLogging ?? false;
       changeApprovalInput.checked = s.requireChangeApproval ?? false;
@@ -2562,6 +2618,8 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
         toolOutputCapTokens: parsePosInt(toolCapInput.value),
         cacheMode: newCacheMode,
         parallelToolCalls: parallelToolsInput.checked,
+        toolCallingEnabled: toolCallingInput.checked,
+        lastCallMakesChanges: lastCallChangesInput.checked,
         streamResponses: streamInput.checked,
         autoCompaction: autoCompactionInput.checked,
         reasoningEffort: reasoningSelect.value as "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max",
@@ -2623,7 +2681,8 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
     for (const inp of [personaArea, promptArea, jbArea, wsCapInput, toolCapInput, tpmInput, rpmInput, retriesInput]) {
       inp.addEventListener("blur", () => commit());
     }
-    for (const inp of [jbPlacement, cacheModeSelect, streamInput, parallelToolsInput, autoCompactionInput, debugLogInput, changeApprovalInput, reasoningSelect]) {
+    toolCallingInput.addEventListener("change", () => { syncLastCallState(); commit(); });
+    for (const inp of [jbPlacement, cacheModeSelect, streamInput, parallelToolsInput, lastCallChangesInput, autoCompactionInput, debugLogInput, changeApprovalInput, reasoningSelect]) {
       inp.addEventListener("change", () => commit());
     }
 
@@ -3984,6 +4043,8 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
           toolOutputCapDefaultTokens: msg.toolOutputCapDefaultTokens,
           cacheMode: msg.cacheMode,
           parallelToolCalls: msg.parallelToolCalls,
+          toolCallingEnabled: msg.toolCallingEnabled ?? true,
+          lastCallMakesChanges: msg.lastCallMakesChanges ?? false,
           streamResponses: msg.streamResponses ?? true,
           autoCompaction: msg.autoCompaction ?? true,
           tpmLimit: msg.tpmLimit,
@@ -4002,6 +4063,28 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
         for (const h of settingsListeners.handlers) h();
         updateCompactButton();
         break;
+      case "proposals_updated": {
+        if (msg.sessionId !== state.sessionId) break;
+        const prevBusy = busyProposalIds.get(msg.assistantMessageId) ?? null;
+        if (msg.busyProposalId !== undefined) {
+          if (msg.busyProposalId === null) busyProposalIds.delete(msg.assistantMessageId);
+          else busyProposalIds.set(msg.assistantMessageId, msg.busyProposalId);
+        }
+        if (prevBusy && (msg.busyProposalId === null || msg.busyProposalId === undefined) && !msg.error) {
+          proposalDrafts.delete(prevBusy);
+        }
+        const targetMsg = state.messages.find((m): m is ChatAssistantMessage => m.role === "assistant" && m.id === msg.assistantMessageId);
+        if (targetMsg) {
+          targetMsg.proposals = [...msg.proposals];
+        }
+        if (msg.error) {
+          showToast(msg.error, 5000);
+        }
+        if (!state.streamingAssistant || state.currentAssistantMessage?.id !== msg.assistantMessageId) {
+          rerenderThread();
+        }
+        break;
+      }
       case "session_mode_set":
         if (msg.sessionId !== state.sessionId) break;
         state.sessionMode = msg.mode;
