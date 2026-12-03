@@ -109,6 +109,7 @@ export interface DelegationContext {
   readonly connectionId?: string | undefined;
   readonly parameters?: Record<string, unknown> | undefined;
   readonly reasoning?: GenerationReasoningOverrideDTO | undefined;
+  readonly stream?: boolean | undefined;
   readonly cacheMode: "off" | "system_only" | "full";
   readonly tokenizerModelId?: string | undefined;
   // Connection id or display name -> a runnable connection with provider-safe

@@ -121,7 +121,7 @@ export const delegateTool = defineTool<Input>({
     const outcome = await runSubagent({
       ctx, dispatch, systemPrompt, contextNote: d.contextNote, task: input.task,
       tools: initial, discoverable, allowCall, maxTurns, maxTimeMs: DEFAULT_SUBAGENT_MAX_MINUTES * 60_000,
-      connectionId, parameters, reasoning: d.reasoning, cacheMode: d.cacheMode, onProgress,
+      connectionId, parameters, reasoning: d.reasoning, ...(d.stream !== undefined ? { stream: d.stream } : {}), cacheMode: d.cacheMode, onProgress,
     });
 
     const payload = {

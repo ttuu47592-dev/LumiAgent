@@ -10,6 +10,7 @@ export interface LlmCallInput {
   readonly userId: string;
   readonly signal?: AbortSignal | undefined;
   readonly reasoning?: GenerationReasoningOverrideDTO | undefined;
+  readonly stream?: boolean | undefined;
 }
 
 export interface LlmFinalResponse {
@@ -39,6 +40,7 @@ export async function* runLlmStream(
   if (input.parameters !== undefined) req.parameters = input.parameters;
   if (input.signal !== undefined) req.signal = input.signal;
   if (input.reasoning !== undefined) req.reasoning = input.reasoning;
+  if (input.stream !== undefined) (req as unknown as Record<string, unknown>)["stream"] = input.stream;
   const stream = spindle.generate.quietStream(req);
 
   // Stream-shape diagnostics. The reasoning-only-no-action failure can't be

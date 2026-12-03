@@ -237,7 +237,10 @@ function isUnsupportedSourceError(errText: string, status: number): boolean {
     lower.includes("unsupported") ||
     lower.includes("unknown source") ||
     lower.includes("does not support") ||
-    lower.includes("tools are not")
+    lower.includes("tools are not") ||
+    lower.includes("function calling") ||
+    lower.includes("tool_choice") ||
+    lower.includes("tool use")
   );
 }
 
@@ -253,6 +256,122 @@ interface WireToolDef {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+}
+
+const GOOGLE_UNSUPPORTED_SCHEMA_KEYS = new Set([
+  "additionalProperties",
+  "$schema",
+  "$id",
+  "$ref",
+  "$defs",
+  "definitions",
+  "patternProperties",
+  "unevaluatedProperties",
+  "propertyNames",
+  "title",
+  "$comment",
+  "default",
+  "examples",
+  "readOnly",
+  "writeOnly",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "uniqueItems",
+]);
+
+const GOOGLE_ALLOWED_FORMATS = new Set([
+  "float",
+  "double",
+  "int32",
+  "int64",
+  "enum",
+  "date-time",
+]);
+
+function sanitizeToolSchemaForGoogle(node: unknown, isRoot = false): Record<string, unknown> | undefined {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return undefined;
+  const src = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  for (const [k, v] of Object.entries(src)) {
+    if (GOOGLE_UNSUPPORTED_SCHEMA_KEYS.has(k)) continue;
+    if (k === "format") {
+      if (typeof v === "string" && GOOGLE_ALLOWED_FORMATS.has(v)) out["format"] = v;
+      continue;
+    }
+    if (k === "const") {
+      out["enum"] = [v];
+      continue;
+    }
+    if (k === "type" && Array.isArray(v)) {
+      const nonNull = v.filter((t) => t !== "null");
+      out["type"] = String(nonNull[0] ?? "string");
+      if (v.includes("null")) out["nullable"] = true;
+      continue;
+    }
+    if ((k === "anyOf" || k === "oneOf") && Array.isArray(v)) {
+      const nonNullBranches: Record<string, unknown>[] = [];
+      let sawNull = false;
+      for (const branch of v) {
+        if (branch && typeof branch === "object" && (branch as { type?: unknown }).type === "null") {
+          sawNull = true;
+          continue;
+        }
+        const cleaned = sanitizeToolSchemaForGoogle(branch, false);
+        if (cleaned) nonNullBranches.push(cleaned);
+      }
+      if (nonNullBranches.length === 1) {
+        Object.assign(out, nonNullBranches[0]);
+        if (sawNull) out["nullable"] = true;
+      } else if (nonNullBranches.length > 1) {
+        out["anyOf"] = nonNullBranches;
+      }
+      continue;
+    }
+    if (k === "allOf" && Array.isArray(v)) {
+      const branches = v.map((b) => sanitizeToolSchemaForGoogle(b, false)).filter((b): b is Record<string, unknown> => Boolean(b));
+      if (branches.length > 0) out["allOf"] = branches;
+      continue;
+    }
+    if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {
+      const props: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+        const cleaned = sanitizeToolSchemaForGoogle(pv, false);
+        if (cleaned) props[pk] = cleaned;
+      }
+      out["properties"] = props;
+      continue;
+    }
+    if (k === "items") {
+      const cleaned = sanitizeToolSchemaForGoogle(v, false);
+      if (cleaned) out["items"] = cleaned;
+      continue;
+    }
+    out[k] = v;
+  }
+
+  if (out["type"] === "null") {
+    out["type"] = "string";
+    out["nullable"] = true;
+  }
+
+  if (out["type"] === "object") {
+    const props = out["properties"] as Record<string, unknown> | undefined;
+    if (!props || Object.keys(props).length === 0) {
+      if (isRoot) return undefined;
+      const desc = typeof out["description"] === "string" && out["description"]
+        ? `${out["description"]} (JSON object string)`
+        : "JSON object string";
+      return {
+        type: "string",
+        description: desc,
+        ...(out["nullable"] ? { nullable: true } : {}),
+      };
+    }
+  }
+
+  return out;
 }
 
 function normalizeWireTools(rawTools: unknown): WireToolDef[] {
@@ -1088,6 +1207,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
     tools: ReadonlyArray<WireToolDef>,
     maxTokens: number,
     signal?: AbortSignal,
+    streamAllowed = true,
   ): AsyncGenerator<StreamChunkDTO> {
     if (!st.ConnectionManagerRequestService?.sendRequest) {
       throw new Error("ConnectionManagerRequestService unavailable");
@@ -1099,7 +1219,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
       profileId,
       promptMsgs,
       maxTokens,
-      { stream: tools.length === 0, extractData: false, ...(signal ? { signal } : {}) },
+      { stream: streamAllowed && tools.length === 0, extractData: false, ...(signal ? { signal } : {}) },
     );
     if (result && typeof (result as AsyncIterable<unknown>)[Symbol.asyncIterator] === "function") {
       let fullText = "";
@@ -1139,11 +1259,27 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
       } as unknown as StreamChunkDTO;
       return;
     }
-    const content = result && typeof result === "object" && typeof (result as { content?: unknown }).content === "string"
-      ? (result as { content: string }).content
-      : result && typeof result === "object" && typeof (result as { text?: unknown }).text === "string"
-        ? (result as { text: string }).text
-        : "";
+    let content = "";
+    if (result && typeof result === "object") {
+      const r = result as Record<string, unknown>;
+      if (typeof r["content"] === "string") {
+        content = r["content"];
+      } else if (typeof r["text"] === "string") {
+        content = r["text"];
+      } else if (Array.isArray(r["choices"])) {
+        const msg = ((r["choices"] as Array<Record<string, unknown>>)[0]?.["message"] as Record<string, unknown> | undefined);
+        if (typeof msg?.["content"] === "string") content = msg["content"];
+      } else if (Array.isArray(r["content"])) {
+        for (const blk of r["content"] as Array<Record<string, unknown>>) {
+          if (blk["type"] === "text" && typeof blk["text"] === "string") content += blk["text"];
+        }
+      } else if (Array.isArray(r["candidates"])) {
+        const parts = (r["candidates"] as Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>)[0]?.content?.parts ?? [];
+        for (const p of parts) {
+          if (!p.thought && typeof p.text === "string") content += p.text;
+        }
+      }
+    }
     yield* emitBridgeChunks(content, tools.length > 0);
   }
 
@@ -1154,6 +1290,11 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
     const messages = (req["messages"] ?? []) as WireMessageIn[];
     const tools = normalizeWireTools(req["tools"]);
     const params = (req["parameters"] ?? {}) as Record<string, unknown>;
+    const lumiCfg = st.extensionSettings?.["lumiagent"] as { disableStreaming?: boolean } | undefined;
+    const shouldStream =
+      req["stream"] !== false &&
+      params["stream"] !== false &&
+      lumiCfg?.disableStreaming !== true;
 
     const oai = { ...(st.chatCompletionSettings ?? {}) };
     let cmProfileId: string | null = null;
@@ -1191,7 +1332,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
     // Non-chat-completion APIs route via ConnectionManager or generateRaw with the XML tool bridge.
     if (isTextCompletionApi(activeApi) || (!cmProfileId && activeApi && activeApi !== "openai")) {
       if (cmProfileId && st.ConnectionManagerRequestService?.sendRequest) {
-        yield* runToolBridgeViaConnectionManager(st, cmProfileId, messages, tools, maxTokens, signal);
+        yield* runToolBridgeViaConnectionManager(st, cmProfileId, messages, tools, maxTokens, signal, shouldStream);
         return;
       }
       if (st.generateRaw) {
@@ -1220,7 +1361,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
     let baseData: Record<string, unknown> = {};
     try {
       if (!cmProfileId && st.ChatCompletionService?.createRequestData) {
-        baseData = { ...st.ChatCompletionService.createRequestData({ stream: true }) };
+        baseData = { ...st.ChatCompletionService.createRequestData({ stream: shouldStream }) };
       }
     } catch {
       baseData = {};
@@ -1230,25 +1371,49 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
       const msgs = useToolBridge
         ? convertMessagesForToolBridge(messages, tools)
         : convertMessagesForChatCompletion(messages);
+      const modelLower = model.toLowerCase();
+      const isOpenAiReasoning =
+        (source === "openai" || source === "azure_openai") &&
+        /^(o\d|gpt-5)/.test(modelLower);
+
       const body: Record<string, unknown> = {
         ...baseData,
         chat_completion_source: source,
         model,
         messages: msgs,
-        stream: true,
-        temperature: Number(params["temperature"] ?? oai["temp_openai"] ?? 0.8),
+        stream: shouldStream,
         max_tokens: maxTokens,
       };
+      if (!shouldStream) delete body["stream_options"];
+      if (!isOpenAiReasoning) {
+        const rawTemp = Number(params["temperature"] ?? oai["temp_openai"] ?? 0.8);
+        body["temperature"] = source === "claude" ? Math.min(1, Math.max(0, rawTemp)) : rawTemp;
+      }
+
       const optNum = (paramKey: string, oaiKey: string, wireKey: string) => {
         const v = params[paramKey] ?? oai[oaiKey];
         if (typeof v === "number" && Number.isFinite(v)) body[wireKey] = v;
       };
-      optNum("top_p", "top_p_openai", "top_p");
-      optNum("top_k", "top_k_openai", "top_k");
-      optNum("min_p", "min_p_openai", "min_p");
-      optNum("frequency_penalty", "freq_pen_openai", "frequency_penalty");
-      optNum("presence_penalty", "pres_pen_openai", "presence_penalty");
-      optNum("repetition_penalty", "rep_pen_openai", "repetition_penalty");
+
+      const isClaude = source === "claude";
+      const isGoogle = source === "makersuite" || source === "vertexai";
+      const isOpenAiOnly = source === "openai" || source === "azure_openai";
+
+      // Anthropic newer models reject sending both temperature and top_p together.
+      if (!isOpenAiReasoning && !isClaude) {
+        optNum("top_p", "top_p_openai", "top_p");
+      }
+      if (!isOpenAiOnly && !isOpenAiReasoning) {
+        optNum("top_k", "top_k_openai", "top_k");
+      }
+      if (!isClaude && !isGoogle && !isOpenAiOnly) {
+        optNum("min_p", "min_p_openai", "min_p");
+        optNum("repetition_penalty", "rep_pen_openai", "repetition_penalty");
+      }
+      if (!isClaude && !isGoogle && !isOpenAiReasoning) {
+        optNum("frequency_penalty", "freq_pen_openai", "frequency_penalty");
+        optNum("presence_penalty", "pres_pen_openai", "presence_penalty");
+      }
 
       const passthroughKeys = [
         "custom_url",
@@ -1274,15 +1439,24 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
         if (oai[k] !== undefined && oai[k] !== "") body[k] = oai[k];
       }
       if (cmSecretId) body["secret_id"] = cmSecretId;
+      const isGoogleSource =
+        source === "makersuite" ||
+        source === "vertexai" ||
+        model.toLowerCase().includes("gemini");
       if (!useToolBridge && tools.length > 0) {
-        body["tools"] = tools.map((t) => ({
-          type: "function",
-          function: {
-            name: t.name,
-            description: (t.description ?? "").slice(0, 1024),
-            parameters: t.parameters,
-          },
-        }));
+        body["tools"] = tools.map((t) => {
+          const paramsSchema = isGoogleSource
+            ? sanitizeToolSchemaForGoogle(t.parameters, true)
+            : t.parameters;
+          return {
+            type: "function",
+            function: {
+              name: t.name,
+              description: (t.description ?? "").slice(0, 1024),
+              ...(paramsSchema ? { parameters: paramsSchema } : {}),
+            },
+          };
+        });
       } else {
         delete body["tools"];
         delete body["tool_choice"];
@@ -1308,7 +1482,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
 
       if (cmProfileId && st.ConnectionManagerRequestService?.sendRequest) {
         try {
-          yield* runToolBridgeViaConnectionManager(st, cmProfileId, messages, tools, maxTokens, signal);
+          yield* runToolBridgeViaConnectionManager(st, cmProfileId, messages, tools, maxTokens, signal, shouldStream);
           return;
         } catch {
           /* continue to additional fallbacks */
@@ -1366,31 +1540,75 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
       const json = (await res.json()) as Record<string, unknown>;
       const choice = (json["choices"] as Array<Record<string, unknown>> | undefined)?.[0];
       const msg = (choice?.["message"] as Record<string, unknown> | undefined) ?? {};
-      const content = String(msg["content"] ?? json["content"] ?? "");
-      const reasoning = msg["reasoning_content"] ? String(msg["reasoning_content"]) : undefined;
+      let content = "";
+      const rawReasoning = msg["reasoning_content"] ?? msg["reasoning"];
+      let reasoning: string | undefined = typeof rawReasoning === "string" && rawReasoning.length > 0 ? rawReasoning : undefined;
+      let geminiFinishReason: string | undefined;
+      const toolCalls: Array<{ id: string; name: string; arguments: string }> = [];
+
+      if (Array.isArray(json["content"])) {
+        for (const blk of json["content"] as Array<Record<string, unknown>>) {
+          if (blk["type"] === "thinking" && typeof blk["thinking"] === "string") {
+            reasoning = (reasoning ?? "") + blk["thinking"];
+          } else if (blk["type"] === "text" && typeof blk["text"] === "string") {
+            content += blk["text"];
+          } else if (blk["type"] === "tool_use") {
+            toolCalls.push({
+              id: String(blk["id"] ?? `call_${toolCalls.length}`),
+              name: String(blk["name"] ?? ""),
+              arguments: JSON.stringify(blk["input"] ?? {}),
+            });
+          }
+        }
+      } else if (Array.isArray(json["candidates"])) {
+        const cand0 = (json["candidates"] as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean; functionCall?: { name: string; args?: unknown } }> } }>)[0];
+        if (cand0?.finishReason) geminiFinishReason = cand0.finishReason.toLowerCase();
+        for (const part of cand0?.content?.parts ?? []) {
+          if (part.functionCall) {
+            toolCalls.push({
+              id: `call_${toolCalls.length}`,
+              name: part.functionCall.name,
+              arguments: JSON.stringify(part.functionCall.args ?? {}),
+            });
+          } else if (typeof part.text === "string") {
+            if (part.thought) reasoning = (reasoning ?? "") + part.text;
+            else content += part.text;
+          }
+        }
+      } else {
+        content = String(msg["content"] ?? json["content"] ?? "");
+        const rawCalls = (msg["tool_calls"] as Array<{ id?: string; function?: { name?: string; arguments?: string }; name?: string; arguments?: unknown }> | undefined) ?? [];
+        for (let i = 0; i < rawCalls.length; i++) {
+          const tc = rawCalls[i]!;
+          toolCalls.push({
+            id: tc.id ?? `call_${i}`,
+            name: tc.function?.name ?? tc.name ?? "",
+            arguments: tc.function?.arguments ?? (typeof tc.arguments === "string" ? tc.arguments : JSON.stringify(tc.arguments ?? {})),
+          });
+        }
+      }
+
       if (reasoning) yield { type: "reasoning", token: reasoning } as StreamChunkDTO;
       if (usingToolBridge) {
-        yield* emitBridgeChunks(content, tools.length > 0, String(choice?.["finish_reason"] ?? "stop"));
+        yield* emitBridgeChunks(content, tools.length > 0, String(choice?.["finish_reason"] ?? geminiFinishReason ?? "stop"));
         return;
       }
-      const rawCalls = (msg["tool_calls"] as Array<{ id?: string; function?: { name?: string; arguments?: string }; name?: string; arguments?: unknown }> | undefined) ?? [];
-      const toolCalls = rawCalls.map((tc, i) => ({
-        id: tc.id ?? `call_${i}`,
-        name: tc.function?.name ?? tc.name ?? "",
-        arguments: tc.function?.arguments ?? (typeof tc.arguments === "string" ? tc.arguments : JSON.stringify(tc.arguments ?? {})),
-      }));
       if (content) yield { type: "token", token: content } as StreamChunkDTO;
-      const usageRaw = json["usage"] as { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
+      const usageRaw = json["usage"] as { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; input_tokens?: number; output_tokens?: number } | undefined;
+      const gemUsage = json["usageMetadata"] as { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } | undefined;
+      const promptTk = usageRaw?.prompt_tokens ?? usageRaw?.input_tokens ?? gemUsage?.promptTokenCount ?? 0;
+      const completionTk = usageRaw?.completion_tokens ?? usageRaw?.output_tokens ?? gemUsage?.candidatesTokenCount ?? estimateTokens(content);
+      const totalTk = usageRaw?.total_tokens ?? gemUsage?.totalTokenCount ?? (promptTk + completionTk);
       yield {
         type: "done",
         content,
         ...(reasoning ? { reasoning } : {}),
-        finish_reason: toolCalls.length > 0 ? "tool_calls" : String(choice?.["finish_reason"] ?? "stop"),
+        finish_reason: toolCalls.length > 0 ? "tool_calls" : String(choice?.["finish_reason"] ?? json["stop_reason"] ?? geminiFinishReason ?? "stop"),
         tool_calls: toolCalls,
         usage: {
-          prompt_tokens: usageRaw?.prompt_tokens ?? 0,
-          completion_tokens: usageRaw?.completion_tokens ?? estimateTokens(content),
-          total_tokens: usageRaw?.total_tokens ?? estimateTokens(content),
+          prompt_tokens: promptTk,
+          completion_tokens: completionTk,
+          total_tokens: totalTk,
         },
       } as unknown as StreamChunkDTO;
       return;

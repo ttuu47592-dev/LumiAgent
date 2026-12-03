@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineTool } from "./_framework";
+import { defineTool, portableJsonSchema } from "./_framework";
 import { fillPrompt } from "../prompts/_fill";
 import description from "../prompts/claude/tools/ask-user-question/description.txt";
 import type { ToolSchema } from "../../types";
@@ -100,7 +100,7 @@ const DEFAULT_LIMITS = askLimitsFrom(undefined);
 export function applyAskLimits(schemas: readonly ToolSchema[], settings: AgentSettings | undefined): ToolSchema[] {
   const l = askLimitsFrom(settings);
   return schemas.map((s) => s.name === "ask_user_question"
-    ? { ...s, description: buildDescription(l), parameters: buildJsonSchema(l) }
+    ? { ...s, description: buildDescription(l), parameters: portableJsonSchema(buildJsonSchema(l)) }
     : s);
 }
 

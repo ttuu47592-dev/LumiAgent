@@ -31,6 +31,7 @@ interface LumiAgentStExtensionSettings {
   autoFollowCharacter?: boolean;
   autoPinChat?: boolean;
   reduceMotion?: boolean;
+  disableStreaming?: boolean;
 }
 
 export interface SillyTavernFrontendOptions {
@@ -1261,6 +1262,10 @@ export function createSillyTavernFrontend(
         document.body.classList.toggle("la-reduce-motion", checked);
       });
 
+      const disableStreamingLabel = makeToggle("Disable streaming for models", Boolean(extCfg.disableStreaming), (checked, curSt) => {
+        getLumiAgentExtCfg(curSt).disableStreaming = checked;
+      });
+
       const resetBtn = document.createElement("button");
       resetBtn.type = "button";
       resetBtn.className = "menu_button la-st-settings-btn la-st-settings-btn-secondary";
@@ -1363,6 +1368,7 @@ export function createSillyTavernFrontend(
         autoFollowLabel,
         autoPinLabel,
         reduceMotionLabel,
+        disableStreamingLabel,
         resetBtn,
         backupRow,
         backupStatus,

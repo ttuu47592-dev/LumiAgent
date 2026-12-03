@@ -30,6 +30,7 @@ export interface SubagentRunOptions {
   readonly connectionId?: string | undefined;
   readonly parameters?: Record<string, unknown> | undefined;
   readonly reasoning?: GenerationReasoningOverrideDTO | undefined;
+  readonly stream?: boolean | undefined;
   readonly cacheMode: CacheMode;
   readonly onProgress?: ((ev: SubagentProgressEvent) => void) | undefined;
 }
@@ -135,6 +136,7 @@ export async function runSubagent(opts: SubagentRunOptions): Promise<SubagentOut
           ...(opts.connectionId !== undefined ? { connectionId: opts.connectionId } : {}),
           ...(opts.parameters !== undefined ? { parameters: opts.parameters } : {}),
           ...(opts.reasoning !== undefined ? { reasoning: opts.reasoning } : {}),
+          ...(opts.stream !== undefined ? { stream: opts.stream } : {}),
           userId: ctx.userId,
           signal,
         })) {

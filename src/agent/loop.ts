@@ -123,6 +123,7 @@ export interface RunAgentInput {
   readonly connectionId?: string | undefined;
   readonly parameters?: Record<string, unknown> | undefined;
   readonly reasoning?: import("lumiverse-spindle-types").GenerationReasoningOverrideDTO | undefined;
+  readonly stream?: boolean | undefined;
   readonly maxTurns?: number | undefined;
   readonly autoRetries?: number | undefined;
   readonly startingTurn?: number | undefined;
@@ -563,6 +564,7 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
         ...(input.connectionId !== undefined ? { connectionId: input.connectionId } : {}),
         ...(input.parameters !== undefined ? { parameters: input.parameters } : {}),
         ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
+        ...(input.stream !== undefined ? { stream: input.stream } : {}),
         userId: input.userId,
         signal,
       })) {

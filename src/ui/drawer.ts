@@ -111,7 +111,7 @@ interface UiState {
   scopeLedgers: Map<string, readonly EditLogEntry[]>;
   chatsForCharacter: ChatSummary[];
   pinnedChatId: string | null;
-  settings: { persona: string; systemPromptOverride: string | null; defaultPersona: string; defaultSystemPromptBody?: string; samplers?: Readonly<Record<string, number | null>>; jailbreak?: string; jailbreakPlacement?: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes?: number | null; workspaceCapDefaultBytes?: number; workspaceFileCapBytes?: number; toolOutputCapTokens?: number | null; toolOutputCapDefaultTokens?: number; cacheMode?: "off" | "system_only" | "full"; parallelToolCalls?: boolean; autoCompaction?: boolean; autoRetries?: number; tpmLimit?: number | null; rpmLimit?: number | null; debugLogging?: boolean; requireChangeApproval?: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("../agent/hooks").HookRule[] } | null;
+  settings: { persona: string; systemPromptOverride: string | null; defaultPersona: string; defaultSystemPromptBody?: string; samplers?: Readonly<Record<string, number | null>>; jailbreak?: string; jailbreakPlacement?: "system_suffix" | "user_suffix" | "assistant_prefill"; workspaceCapBytes?: number | null; workspaceCapDefaultBytes?: number; workspaceFileCapBytes?: number; toolOutputCapTokens?: number | null; toolOutputCapDefaultTokens?: number; cacheMode?: "off" | "system_only" | "full"; parallelToolCalls?: boolean; streamResponses?: boolean; autoCompaction?: boolean; autoRetries?: number; tpmLimit?: number | null; rpmLimit?: number | null; debugLogging?: boolean; requireChangeApproval?: boolean; reasoningEffort?: "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max"; askMaxQuestions?: number; askMaxOptions?: number; askHeaderMaxChars?: number; askTimeoutMinutes?: number; spendCapTokens?: number | null; hooks?: readonly import("../agent/hooks").HookRule[] } | null;
   pendingPinChatId: string | null;
   // Single-shot, reset after consume so a later list_chats won't re-pin after the user explicitly unpinned.
   autoPinNeeded: boolean;
@@ -2151,6 +2151,15 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
     wrap.appendChild(reasoningRow);
     wrap.appendChild(el("div", "la-settings-hint", "Thinking budget for agent turns only. Inherit keeps the connection's own reasoning settings; Off disables thinking on models that allow it."));
 
+    const streamRow = el("div", "la-settings-row");
+    streamRow.append(el("label", "la-settings-row-label", "Stream model responses"));
+    const streamInput = document.createElement("input");
+    streamInput.type = "checkbox";
+    streamInput.className = "la-checkbox";
+    streamRow.appendChild(streamInput);
+    wrap.appendChild(streamRow);
+    wrap.appendChild(el("div", "la-settings-hint", "Stream tokens live while generating. Turn OFF for models, reverse proxies, or Termux setups where streaming fails."));
+
     const retriesRow = el("div", "la-settings-row");
     retriesRow.append(el("label", "la-settings-row-label", "Automatic retries"));
     const retriesInput = document.createElement("input");
@@ -2408,6 +2417,7 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
       toolCapInput.value = s.toolOutputCapTokens ? String(s.toolOutputCapTokens) : "";
       cacheModeSelect.value = s.cacheMode ?? "full";
       reasoningSelect.value = s.reasoningEffort ?? "inherit";
+      streamInput.checked = s.streamResponses ?? true;
       parallelToolsInput.checked = s.parallelToolCalls ?? true;
       autoCompactionInput.checked = s.autoCompaction ?? true;
       debugLogInput.checked = s.debugLogging ?? false;
@@ -2552,6 +2562,7 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
         toolOutputCapTokens: parsePosInt(toolCapInput.value),
         cacheMode: newCacheMode,
         parallelToolCalls: parallelToolsInput.checked,
+        streamResponses: streamInput.checked,
         autoCompaction: autoCompactionInput.checked,
         reasoningEffort: reasoningSelect.value as "inherit" | "off" | "minimal" | "low" | "medium" | "high" | "max",
         tpmLimit: parsePosInt(tpmInput.value),
@@ -2612,7 +2623,7 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
     for (const inp of [personaArea, promptArea, jbArea, wsCapInput, toolCapInput, tpmInput, rpmInput, retriesInput]) {
       inp.addEventListener("blur", () => commit());
     }
-    for (const inp of [jbPlacement, cacheModeSelect, parallelToolsInput, autoCompactionInput, debugLogInput, changeApprovalInput, reasoningSelect]) {
+    for (const inp of [jbPlacement, cacheModeSelect, streamInput, parallelToolsInput, autoCompactionInput, debugLogInput, changeApprovalInput, reasoningSelect]) {
       inp.addEventListener("change", () => commit());
     }
 
@@ -3973,6 +3984,7 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
           toolOutputCapDefaultTokens: msg.toolOutputCapDefaultTokens,
           cacheMode: msg.cacheMode,
           parallelToolCalls: msg.parallelToolCalls,
+          streamResponses: msg.streamResponses ?? true,
           autoCompaction: msg.autoCompaction ?? true,
           tpmLimit: msg.tpmLimit,
           rpmLimit: msg.rpmLimit,

@@ -141,7 +141,7 @@ function nullableNestedFields(schema: Record<string, unknown>): Record<string, u
 // jsonSchema is stable per ToolDefinition, so the deep walk runs once per tool.
 const sanitizedSchemaCache = new WeakMap<Record<string, unknown>, Record<string, unknown>>();
 
-function portableJsonSchema(schema: Record<string, unknown>): Record<string, unknown> {
+export function portableJsonSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const hit = sanitizedSchemaCache.get(schema);
   if (hit) return hit;
   const cleaned = nullableNestedFields(relaxOptionalArgs(stripNonPortableSchemaKeys(schema) as Record<string, unknown>));
