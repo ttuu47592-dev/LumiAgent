@@ -179,19 +179,37 @@ const HOST_CSS = `
   flex-direction: column;
 }
 
+.la-drawer,
+.la-drawer *,
+.la-drawer *::before,
+.la-drawer *::after,
+.spindle-modal,
+.spindle-modal *,
+.spindle-ctx-menu,
+.spindle-ctx-menu * {
+  box-sizing: border-box;
+}
+
 #la_st_topbar_btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--SmartThemeBodyColor, #e8e8ef);
   cursor: pointer;
   opacity: 0.78;
-  transition: opacity 120ms ease, color 120ms ease, transform 120ms ease;
+  flex-shrink: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
 }
 
 #la_st_topbar_btn:hover,
 #la_st_topbar_btn.is-active {
   opacity: 1;
   color: var(--SmartThemeQuoteColor, #9370db);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 #la_st_topbar_btn svg {
@@ -555,25 +573,31 @@ export function createSillyTavernFrontend(
 
   const mountSillyTavernLaunchers = (): void => {
     const topHolder = document.querySelector("#top-settings-holder");
-    if (topHolder && !document.getElementById("la_st_topbar_btn")) {
-      const btn = document.createElement("div");
-      btn.id = "la_st_topbar_btn";
-      btn.className = "drawer-icon interactable";
-      btn.title = "LumiAgent";
-      btn.setAttribute("role", "button");
-      btn.setAttribute("tabindex", "0");
-      btn.setAttribute("aria-label", "Toggle LumiAgent Drawer");
-      btn.innerHTML = ICON_LUMIAGENT;
-      btn.addEventListener("click", toggleDrawer);
-      btn.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          toggleDrawer();
-        }
-      });
-      topHolder.appendChild(btn);
-      topbarBtn = btn;
-    } else if (!topHolder && !document.getElementById("la_st_floating_btn")) {
+    if (topHolder) {
+      if (floatingBtn) {
+        floatingBtn.remove();
+        floatingBtn = null;
+      }
+      if (!document.getElementById("la_st_topbar_btn")) {
+        const btn = document.createElement("div");
+        btn.id = "la_st_topbar_btn";
+        btn.className = "drawer-icon interactable";
+        btn.title = "LumiAgent";
+        btn.setAttribute("role", "button");
+        btn.setAttribute("tabindex", "0");
+        btn.setAttribute("aria-label", "Toggle LumiAgent Drawer");
+        btn.innerHTML = ICON_LUMIAGENT;
+        btn.addEventListener("click", toggleDrawer);
+        btn.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            toggleDrawer();
+          }
+        });
+        topHolder.appendChild(btn);
+        topbarBtn = btn;
+      }
+    } else if (!document.getElementById("la_st_floating_btn")) {
       const fb = document.createElement("button");
       fb.id = "la_st_floating_btn";
       fb.type = "button";
@@ -604,6 +628,7 @@ export function createSillyTavernFrontend(
       document.querySelector("#extensions_settings");
     if (settingsRoot && !document.getElementById("la_st_settings_drawer")) {
       const st = getStContext();
+      st.extensionSettings ??= {};
       const extCfg = ((st.extensionSettings["lumiagent"] as { openOnStartup?: boolean } | undefined) ??= {});
       const wrap = document.createElement("div");
       wrap.id = "la_st_settings_drawer";
@@ -692,6 +717,7 @@ export function createSillyTavernFrontend(
     /* command registration is optional */
   }
 
+  initialSt.extensionSettings ??= {};
   const openOnStartup = Boolean(
     (initialSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean } | undefined)?.openOnStartup,
   );
@@ -751,7 +777,10 @@ export function createSillyTavernFrontend(
   bindStEvent(stEventTypes["SETTINGS_UPDATED"] ?? "settings_updated", () => {
     void transport.dispatchFrontendMessage({ type: "list_connections" }, clientId);
   });
-  bindStEvent(stEventTypes["APP_READY"] ?? "app_ready", mountSillyTavernLaunchers);
+  bindStEvent(stEventTypes["APP_READY"] ?? "app_ready", () => {
+    mountSillyTavernLaunchers();
+    onChatOrCharChanged();
+  });
 
   const onKeyDown = (e: KeyboardEvent): void => {
     if (e.key !== "Escape") return;

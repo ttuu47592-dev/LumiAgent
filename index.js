@@ -73303,7 +73303,7 @@ function createSillyTavernSpindle(getStContext2) {
     if (Object.keys(dataPatch).length > 0) {
       body["data"] = dataPatch;
     }
-    const res = await fetch("/api/characters/merge-attributes", {
+    const res = await fetch("api/characters/merge-attributes", {
       method: "POST",
       headers: sanitizeJsonHeaders(st),
       body: JSON.stringify(body)
@@ -73322,6 +73322,7 @@ function createSillyTavernSpindle(getStContext2) {
     const params = req["parameters"] ?? {};
     const oai = { ...st.chatCompletionSettings ?? {} };
     let cmProfileId = null;
+    let cmSecretId;
     if (connectionId.startsWith("cm:")) {
       cmProfileId = connectionId.slice(3);
       const profile = st.extensionSettings?.connectionManager?.profiles?.find((p2) => p2.id === cmProfileId);
@@ -73330,29 +73331,18 @@ function createSillyTavernSpindle(getStContext2) {
         if (profile.model) oai["custom_model"] = profile.model;
         if (profile["custom-url"]) oai["custom_url"] = profile["custom-url"];
         if (profile["proxy-preset"]) oai["reverse_proxy"] = profile["proxy-preset"];
+        if (profile["secret-id"]) cmSecretId = profile["secret-id"];
       }
     }
-    if (cmProfileId && st.ConnectionManagerRequestService?.sendRequest) {
+    if (cmProfileId && tools.length === 0 && st.ConnectionManagerRequestService?.sendRequest) {
       const maxTokens = Number(params["max_tokens"] ?? oai["openai_max_tokens"] ?? 4096);
       const formatted = convertMessagesForChatCompletion(messages);
-      const overridePayload = {};
-      if (tools.length > 0) {
-        overridePayload["tools"] = tools.map((t2) => ({
-          type: "function",
-          function: {
-            name: t2.name,
-            description: t2.description.slice(0, 1024),
-            parameters: t2.parameters
-          }
-        }));
-      }
       try {
         const result2 = await st.ConnectionManagerRequestService.sendRequest(
           cmProfileId,
           formatted,
           maxTokens,
-          { stream: true, extractData: false, signal },
-          overridePayload
+          { stream: true, extractData: false, signal }
         );
         if (result2 && typeof result2[Symbol.asyncIterator] === "function") {
           let fullText = "";
@@ -73379,6 +73369,18 @@ function createSillyTavernSpindle(getStContext2) {
           };
           return;
         }
+        if (result2 && typeof result2 === "object" && typeof result2.content === "string") {
+          const content = result2.content;
+          if (content) yield { type: "token", token: content };
+          yield {
+            type: "done",
+            content,
+            finish_reason: "stop",
+            tool_calls: [],
+            usage: { prompt_tokens: 0, completion_tokens: estimateTokens(content), total_tokens: estimateTokens(content) }
+          };
+          return;
+        }
       } catch {
       }
     }
@@ -73396,6 +73398,14 @@ function createSillyTavernSpindle(getStContext2) {
     if (typeof oai["custom_url"] === "string" && oai["custom_url"]) body["custom_url"] = oai["custom_url"];
     if (typeof oai["reverse_proxy"] === "string" && oai["reverse_proxy"]) body["reverse_proxy"] = oai["reverse_proxy"];
     if (typeof oai["proxy_password"] === "string" && oai["proxy_password"]) body["proxy_password"] = oai["proxy_password"];
+    if (cmSecretId) body["secret_id"] = cmSecretId;
+    if (typeof oai["use_makersuite_sysprompt"] === "boolean") body["use_makersuite_sysprompt"] = oai["use_makersuite_sysprompt"];
+    if (typeof oai["claude_use_sysprompt"] === "boolean") body["claude_use_sysprompt"] = oai["claude_use_sysprompt"];
+    if (typeof oai["custom_include_headers"] === "string" && oai["custom_include_headers"]) body["custom_include_headers"] = oai["custom_include_headers"];
+    if (typeof oai["custom_include_body"] === "string" && oai["custom_include_body"]) body["custom_include_body"] = oai["custom_include_body"];
+    if (typeof oai["custom_exclude_body"] === "string" && oai["custom_exclude_body"]) body["custom_exclude_body"] = oai["custom_exclude_body"];
+    if (typeof oai["vertexai_region"] === "string" && oai["vertexai_region"]) body["vertexai_region"] = oai["vertexai_region"];
+    if (typeof oai["vertexai_express_mode"] === "boolean") body["vertexai_express_mode"] = oai["vertexai_express_mode"];
     if (tools.length > 0) {
       body["tools"] = tools.map((t2) => ({
         type: "function",
@@ -73406,7 +73416,7 @@ function createSillyTavernSpindle(getStContext2) {
         }
       }));
     }
-    if (st.mainApi && st.mainApi !== "openai" && st.generateRaw) {
+    if (!cmProfileId && st.mainApi && st.mainApi !== "openai" && st.generateRaw) {
       const sysParts = [];
       const promptParts = [];
       for (const m of messages) {
@@ -73428,7 +73438,7 @@ function createSillyTavernSpindle(getStContext2) {
       };
       return;
     }
-    const res = await fetch("/api/backends/chat-completions/generate", {
+    const res = await fetch("api/backends/chat-completions/generate", {
       method: "POST",
       headers: sanitizeJsonHeaders(st),
       body: JSON.stringify(body),
@@ -73856,7 +73866,7 @@ function createSillyTavernSpindle(getStContext2) {
         form.append("post_history_instructions", String(input2["post_history_instructions"] ?? ""));
         form.append("creator_notes", String(input2["creator_notes"] ?? ""));
         if (Array.isArray(input2["tags"])) form.append("tags", input2["tags"].join(","));
-        const res = await fetch("/api/characters/create", {
+        const res = await fetch("api/characters/create", {
           method: "POST",
           headers: sanitizeUploadHeaders(st),
           body: form
@@ -74225,7 +74235,7 @@ function createSillyTavernSpindle(getStContext2) {
         }
         if (opts?.characterId) {
           try {
-            const res = await fetch("/api/characters/chats", {
+            const res = await fetch("api/characters/chats", {
               method: "POST",
               headers: sanitizeJsonHeaders(st),
               body: JSON.stringify({ avatar_url: opts.characterId })
@@ -75117,19 +75127,37 @@ var HOST_CSS = `
   flex-direction: column;
 }
 
+.la-drawer,
+.la-drawer *,
+.la-drawer *::before,
+.la-drawer *::after,
+.spindle-modal,
+.spindle-modal *,
+.spindle-ctx-menu,
+.spindle-ctx-menu * {
+  box-sizing: border-box;
+}
+
 #la_st_topbar_btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--SmartThemeBodyColor, #e8e8ef);
   cursor: pointer;
   opacity: 0.78;
-  transition: opacity 120ms ease, color 120ms ease, transform 120ms ease;
+  flex-shrink: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
 }
 
 #la_st_topbar_btn:hover,
 #la_st_topbar_btn.is-active {
   opacity: 1;
   color: var(--SmartThemeQuoteColor, #9370db);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 #la_st_topbar_btn svg {
@@ -75469,25 +75497,31 @@ function createSillyTavernFrontend(transport, getStContext2) {
   backdrop.addEventListener("click", () => setDrawerOpen(false));
   const mountSillyTavernLaunchers = () => {
     const topHolder = document.querySelector("#top-settings-holder");
-    if (topHolder && !document.getElementById("la_st_topbar_btn")) {
-      const btn = document.createElement("div");
-      btn.id = "la_st_topbar_btn";
-      btn.className = "drawer-icon interactable";
-      btn.title = "LumiAgent";
-      btn.setAttribute("role", "button");
-      btn.setAttribute("tabindex", "0");
-      btn.setAttribute("aria-label", "Toggle LumiAgent Drawer");
-      btn.innerHTML = ICON_LUMIAGENT;
-      btn.addEventListener("click", toggleDrawer);
-      btn.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          toggleDrawer();
-        }
-      });
-      topHolder.appendChild(btn);
-      topbarBtn = btn;
-    } else if (!topHolder && !document.getElementById("la_st_floating_btn")) {
+    if (topHolder) {
+      if (floatingBtn) {
+        floatingBtn.remove();
+        floatingBtn = null;
+      }
+      if (!document.getElementById("la_st_topbar_btn")) {
+        const btn = document.createElement("div");
+        btn.id = "la_st_topbar_btn";
+        btn.className = "drawer-icon interactable";
+        btn.title = "LumiAgent";
+        btn.setAttribute("role", "button");
+        btn.setAttribute("tabindex", "0");
+        btn.setAttribute("aria-label", "Toggle LumiAgent Drawer");
+        btn.innerHTML = ICON_LUMIAGENT;
+        btn.addEventListener("click", toggleDrawer);
+        btn.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            toggleDrawer();
+          }
+        });
+        topHolder.appendChild(btn);
+        topbarBtn = btn;
+      }
+    } else if (!document.getElementById("la_st_floating_btn")) {
       const fb = document.createElement("button");
       fb.id = "la_st_floating_btn";
       fb.type = "button";
@@ -75514,6 +75548,7 @@ function createSillyTavernFrontend(transport, getStContext2) {
     const settingsRoot = document.querySelector("#extensions_settings2") ?? document.querySelector("#extensions_settings");
     if (settingsRoot && !document.getElementById("la_st_settings_drawer")) {
       const st = getStContext2();
+      st.extensionSettings ??= {};
       const extCfg = st.extensionSettings["lumiagent"] ??= {};
       const wrap = document.createElement("div");
       wrap.id = "la_st_settings_drawer";
@@ -75587,6 +75622,7 @@ function createSillyTavernFrontend(transport, getStContext2) {
     }
   } catch {
   }
+  initialSt.extensionSettings ??= {};
   const openOnStartup = Boolean(
     initialSt.extensionSettings["lumiagent"]?.openOnStartup
   );
@@ -75638,7 +75674,10 @@ function createSillyTavernFrontend(transport, getStContext2) {
   bindStEvent(stEventTypes["SETTINGS_UPDATED"] ?? "settings_updated", () => {
     void transport.dispatchFrontendMessage({ type: "list_connections" }, clientId);
   });
-  bindStEvent(stEventTypes["APP_READY"] ?? "app_ready", mountSillyTavernLaunchers);
+  bindStEvent(stEventTypes["APP_READY"] ?? "app_ready", () => {
+    mountSillyTavernLaunchers();
+    onChatOrCharChanged();
+  });
   const onKeyDown = (e) => {
     if (e.key !== "Escape") return;
     if (openModals.length > 0) {

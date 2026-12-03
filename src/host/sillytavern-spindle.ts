@@ -430,7 +430,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
       body["data"] = dataPatch;
     }
 
-    const res = await fetch("/api/characters/merge-attributes", {
+    const res = await fetch("api/characters/merge-attributes", {
       method: "POST",
       headers: sanitizeJsonHeaders(st),
       body: JSON.stringify(body),
@@ -457,6 +457,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
 
     const oai = { ...(st.chatCompletionSettings ?? {}) };
     let cmProfileId: string | null = null;
+    let cmSecretId: string | undefined;
     if (connectionId.startsWith("cm:")) {
       cmProfileId = connectionId.slice(3);
       const profile = st.extensionSettings?.connectionManager?.profiles?.find((p) => p.id === cmProfileId);
@@ -465,31 +466,20 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
         if (profile.model) oai["custom_model"] = profile.model;
         if (profile["custom-url"]) oai["custom_url"] = profile["custom-url"];
         if (profile["proxy-preset"]) oai["reverse_proxy"] = profile["proxy-preset"];
+        if (profile["secret-id"]) cmSecretId = profile["secret-id"];
       }
     }
 
-    // If a Connection Manager profile is selected and ConnectionManagerRequestService is available, route through it.
-    if (cmProfileId && st.ConnectionManagerRequestService?.sendRequest) {
+    // ConnectionManagerRequestService omits tool_calls in its normalized stream, so reserve it for tool-free turns.
+    if (cmProfileId && tools.length === 0 && st.ConnectionManagerRequestService?.sendRequest) {
       const maxTokens = Number(params["max_tokens"] ?? oai["openai_max_tokens"] ?? 4096);
       const formatted = convertMessagesForChatCompletion(messages);
-      const overridePayload: Record<string, unknown> = {};
-      if (tools.length > 0) {
-        overridePayload["tools"] = tools.map((t) => ({
-          type: "function",
-          function: {
-            name: t.name,
-            description: t.description.slice(0, 1024),
-            parameters: t.parameters,
-          },
-        }));
-      }
       try {
         const result = await st.ConnectionManagerRequestService.sendRequest(
           cmProfileId,
           formatted,
           maxTokens,
           { stream: true, extractData: false, signal },
-          overridePayload,
         );
         if (result && typeof (result as AsyncIterable<unknown>)[Symbol.asyncIterator] === "function") {
           let fullText = "";
@@ -516,8 +506,20 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
           } as unknown as StreamChunkDTO;
           return;
         }
+        if (result && typeof result === "object" && typeof (result as { content?: unknown }).content === "string") {
+          const content = (result as { content: string }).content;
+          if (content) yield { type: "token", token: content } as StreamChunkDTO;
+          yield {
+            type: "done",
+            content,
+            finish_reason: "stop",
+            tool_calls: [],
+            usage: { prompt_tokens: 0, completion_tokens: estimateTokens(content), total_tokens: estimateTokens(content) },
+          } as unknown as StreamChunkDTO;
+          return;
+        }
       } catch {
-        // Fall through to /api/backends/chat-completions/generate
+        // Fall through to SillyTavern chat-completions endpoint
       }
     }
 
@@ -535,6 +537,14 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
     if (typeof oai["custom_url"] === "string" && oai["custom_url"]) body["custom_url"] = oai["custom_url"];
     if (typeof oai["reverse_proxy"] === "string" && oai["reverse_proxy"]) body["reverse_proxy"] = oai["reverse_proxy"];
     if (typeof oai["proxy_password"] === "string" && oai["proxy_password"]) body["proxy_password"] = oai["proxy_password"];
+    if (cmSecretId) body["secret_id"] = cmSecretId;
+    if (typeof oai["use_makersuite_sysprompt"] === "boolean") body["use_makersuite_sysprompt"] = oai["use_makersuite_sysprompt"];
+    if (typeof oai["claude_use_sysprompt"] === "boolean") body["claude_use_sysprompt"] = oai["claude_use_sysprompt"];
+    if (typeof oai["custom_include_headers"] === "string" && oai["custom_include_headers"]) body["custom_include_headers"] = oai["custom_include_headers"];
+    if (typeof oai["custom_include_body"] === "string" && oai["custom_include_body"]) body["custom_include_body"] = oai["custom_include_body"];
+    if (typeof oai["custom_exclude_body"] === "string" && oai["custom_exclude_body"]) body["custom_exclude_body"] = oai["custom_exclude_body"];
+    if (typeof oai["vertexai_region"] === "string" && oai["vertexai_region"]) body["vertexai_region"] = oai["vertexai_region"];
+    if (typeof oai["vertexai_express_mode"] === "boolean") body["vertexai_express_mode"] = oai["vertexai_express_mode"];
     if (tools.length > 0) {
       body["tools"] = tools.map((t) => ({
         type: "function",
@@ -546,7 +556,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
       }));
     }
 
-    if (st.mainApi && st.mainApi !== "openai" && st.generateRaw) {
+    if (!cmProfileId && st.mainApi && st.mainApi !== "openai" && st.generateRaw) {
       const sysParts: string[] = [];
       const promptParts: string[] = [];
       for (const m of messages) {
@@ -569,7 +579,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
       return;
     }
 
-    const res = await fetch("/api/backends/chat-completions/generate", {
+    const res = await fetch("api/backends/chat-completions/generate", {
       method: "POST",
       headers: sanitizeJsonHeaders(st),
       body: JSON.stringify(body),
@@ -1013,7 +1023,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
         form.append("post_history_instructions", String(input["post_history_instructions"] ?? ""));
         form.append("creator_notes", String(input["creator_notes"] ?? ""));
         if (Array.isArray(input["tags"])) form.append("tags", (input["tags"] as string[]).join(","));
-        const res = await fetch("/api/characters/create", {
+        const res = await fetch("api/characters/create", {
           method: "POST",
           headers: sanitizeUploadHeaders(st),
           body: form,
@@ -1348,7 +1358,7 @@ export function createSillyTavernSpindle(getStContext: () => STContext): SillyTa
         }
         if (opts?.characterId) {
           try {
-            const res = await fetch("/api/characters/chats", {
+            const res = await fetch("api/characters/chats", {
               method: "POST",
               headers: sanitizeJsonHeaders(st),
               body: JSON.stringify({ avatar_url: opts.characterId }),
