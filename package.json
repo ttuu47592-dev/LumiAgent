@@ -11,7 +11,7 @@
     "embed:docs": "node scripts/embed-docs.ts",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "build:extension": "esbuild src/sillytavern-entry.ts --bundle --format=esm --outfile=index.js --platform=browser --target=es2022 --loader:.txt=text",
+    "build:extension": "esbuild src/sillytavern-entry.ts --bundle --minify --format=esm --outfile=index.js --platform=browser --target=es2022 --loader:.txt=text",
     "build:server": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.mjs --target=node22 --loader:.txt=text",
     "build": "npm run generate:assets && npm run typecheck && npm run build:extension && npm run build:server",
     "dev": "npm run build && node dist/server.mjs",

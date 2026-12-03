@@ -42,19 +42,44 @@ async function boot(): Promise<void> {
   await waitForSillyTavernContext();
 
   const transport = createSillyTavernSpindle(getStContext);
-  await transport.hydrateStorage();
+  let hydratePromise: Promise<void> | null = null;
+  const ensureHydrated = (): Promise<void> => {
+    if (!hydratePromise) hydratePromise = transport.hydrateStorage();
+    return hydratePromise;
+  };
 
-  // Backend modules register top-level listeners against globalThis.spindle on import.
-  g["spindle"] = transport.spindle;
-  await import("./backend");
+  g["__lumiagentBackup"] = {
+    exportJson: async () => {
+      await ensureHydrated();
+      return transport.exportBackupJson();
+    },
+    importJson: async (rawJson: string) => {
+      await ensureHydrated();
+      return transport.importBackupJson(rawJson);
+    },
+  };
 
-  const { setup } = await import("./frontend");
-  const { ctx, cleanup } = createSillyTavernFrontend(transport, getStContext);
-  const teardown = setup(ctx);
+  let teardown: (() => void) | null = null;
+  let runtimePromise: Promise<void> | null = null;
+  const ensureRuntimeReady = (): Promise<void> => {
+    if (!runtimePromise) {
+      runtimePromise = (async () => {
+        await ensureHydrated();
+        // Backend modules register top-level listeners against globalThis.spindle on import.
+        g["spindle"] = transport.spindle;
+        await import("./backend");
+        const { setup } = await import("./frontend");
+        teardown = setup(ctx);
+      })();
+    }
+    return runtimePromise;
+  };
+
+  const { ctx, cleanup } = createSillyTavernFrontend(transport, getStContext, { ensureRuntimeReady });
 
   window.addEventListener("pagehide", () => {
     try {
-      teardown();
+      teardown?.();
     } finally {
       cleanup();
     }

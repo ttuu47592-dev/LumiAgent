@@ -9,7 +9,7 @@ import { disposeTree } from "./dom-lifecycle";
 
 const END_THRESHOLD_PX = 2;
 const DEFAULT_ESTIMATE = 220;
-const OVERSCAN = 4;
+const OVERSCAN = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? 2 : 4;
 
 export interface ChatVirtualizerDeps<T extends { id: string } = ChatMessage> {
   // Needs overflow-y:auto and a height bound.

@@ -413,24 +413,98 @@
         extensionSettings: {
           regex: [],
           variables: { global: { observatory_wing: "open" } },
-          connectionManager: { profiles: [] },
-          lumiagent: { openOnStartup: false, showFloatingWidget: true },
+          connectionManager: {
+            profiles: [
+              { id: "cm_gemini", name: "Gemini Flash (CM)", api: "google", model: "gemini-2.5-flash" },
+              { id: "cm_custom", name: "Custom Proxy (CM)", api: "openai-compatible", model: "claude-sonnet-4" },
+            ],
+          },
+          sd: {
+            source: "auto",
+            model: "preview-sdxl",
+            steps: 20,
+            cfg_scale: 7,
+            width: 512,
+            height: 512,
+          },
+          lumiagent: {
+            openOnStartup: false,
+            showFloatingWidget: true,
+            autoFollowCharacter: true,
+            autoPinChat: true,
+            reduceMotion: false,
+          },
+        },
+        worldInfo: {
+          globalSelect: ["Starlit Athenaeum Lore"],
         },
         powerUserSettings: {
           personas: { "traveler.png": "Traveler" },
-          persona_descriptions: { "traveler.png": { description: "A visiting courier carrying sealed brass cylinders." } },
+          persona_descriptions: { "traveler.png": { description: "A visiting courier carrying sealed brass cylinders.", title: "Courier", lorebook: "Starlit Athenaeum Lore" } },
         },
         chatCompletionSettings: {
           chat_completion_source: "custom",
           custom_model: "gemini-2.5-flash",
           temp_openai: 0.7,
+          top_p_openai: 0.95,
           openai_max_tokens: 4096,
-          prompts: [],
+          openai_max_context: 32768,
+          freq_pen_openai: 0,
+          pres_pen_openai: 0,
+          rep_pen_openai: 1,
+          min_p_openai: 0,
+          top_k_openai: 0,
+          prompts: [
+            {
+              identifier: "main",
+              name: "Main Prompt",
+              role: "system",
+              content: "Write {{char}}'s next reply in a fictional roleplay with {{user}}.",
+              system_prompt: true,
+              injection_position: 0,
+              injection_depth: 4,
+            },
+            {
+              identifier: "nsfw",
+              name: "Auxiliary Prompt",
+              role: "system",
+              content: "Maintain consistent sensory detail and pacing.",
+              system_prompt: true,
+              injection_position: 0,
+              injection_depth: 4,
+            },
+          ],
+          prompt_order: [
+            {
+              character_id: 100000,
+              order: [
+                { identifier: "main", enabled: true },
+                { identifier: "nsfw", enabled: true },
+              ],
+            },
+          ],
         },
-        getPresetManager: () => ({
-          getAllPresets: () => ["Default", "Analytical"],
-          getSelectedPresetName: () => "Default",
-        }),
+        getPresetManager: () => {
+          st._previewPresets ??= {
+            Default: structuredClone(st.chatCompletionSettings),
+            Analytical: { ...structuredClone(st.chatCompletionSettings), temp_openai: 0.25 },
+          };
+          st._selectedPreset ??= "Default";
+          return {
+            getAllPresets: () => Object.keys(st._previewPresets),
+            getSelectedPresetName: () => st._selectedPreset,
+            getCompletionPresetByName: (name) => st._previewPresets[name] ? structuredClone(st._previewPresets[name]) : undefined,
+            savePreset: async (name, data) => {
+              st._previewPresets[name] = structuredClone(data);
+            },
+            deletePreset: async (name) => {
+              delete st._previewPresets[name];
+            },
+            selectPreset: async (name) => {
+              st._selectedPreset = name;
+            },
+          };
+        },
         getRequestHeaders: () => ({}),
         getCharacters: async () => {},
         saveChat: async () => {},

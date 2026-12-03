@@ -553,12 +553,6 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
   };
   type DebugGlobal = { __laGeom?: () => Record<string, unknown> };
   (globalThis as DebugGlobal).__laGeom = dumpGeometry;
-  // Log once after first paint so the user has a baseline without typing in
-  // devtools. Run again with __laGeom() any time the layout looks wrong.
-  queueMicrotask(() => {
-    // eslint-disable-next-line no-console
-    console.log("[la-geom] initial layout snapshot", dumpGeometry());
-  });
 
   // Auto-grow textarea
   const TEXTAREA_MAX_PX = 84;
@@ -2298,6 +2292,71 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
     handle.onDismiss(unregisterPairings);
     sendBackend({ type: "get_phoneline_pairings" });
 
+    wrap.appendChild(el("hr", "la-settings-divider"));
+    wrap.appendChild(el("label", "la-settings-label", "Backup & Restore"));
+    wrap.appendChild(el("div", "la-settings-hint", "Export or restore LumiAgent sessions, edit ledgers, workspace files, and extension settings as JSON."));
+    const backupRow = el("div", "la-icon-settings-actions");
+    const exportBackupBtn = el("button", "la-btn la-btn-primary", "Export backup JSON") as HTMLButtonElement;
+    exportBackupBtn.type = "button";
+    const importBackupBtn = el("button", "la-btn", "Restore from JSON") as HTMLButtonElement;
+    importBackupBtn.type = "button";
+    backupRow.append(exportBackupBtn, importBackupBtn);
+    wrap.appendChild(backupRow);
+    const backupStatus = el("div", "la-settings-hint");
+    wrap.appendChild(backupStatus);
+    type BackupBridge = { exportJson?: () => Promise<string>; importJson?: (raw: string) => Promise<{ nodes: number }> };
+    const getBackupBridge = (): BackupBridge | undefined => (globalThis as { __lumiagentBackup?: BackupBridge }).__lumiagentBackup;
+    exportBackupBtn.addEventListener("click", async () => {
+      const bridge = getBackupBridge();
+      if (!bridge?.exportJson) {
+        backupStatus.textContent = "Backup bridge unavailable.";
+        return;
+      }
+      exportBackupBtn.disabled = true;
+      try {
+        const json = await bridge.exportJson();
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `lumiagent-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        backupStatus.textContent = `Exported ${(json.length / 1024).toFixed(1)} KB backup.`;
+      } catch (err) {
+        backupStatus.textContent = `Export failed: ${(err as Error).message}`;
+      } finally {
+        exportBackupBtn.disabled = false;
+      }
+    });
+    importBackupBtn.addEventListener("click", async () => {
+      const bridge = getBackupBridge();
+      if (!bridge?.importJson) {
+        backupStatus.textContent = "Backup bridge unavailable.";
+        return;
+      }
+      try {
+        const files = await ctx.uploads.pickFile({ accept: [".json", "application/json"], multiple: false });
+        if (files.length === 0) return;
+        const confirmed = await ctx.ui.showConfirm({
+          title: "Restore LumiAgent backup?",
+          message: "Restoring replaces LumiAgent sessions, workspace files, edit ledgers, and extension settings with the backup file.",
+          variant: "warning",
+          confirmLabel: "Restore backup",
+        });
+        if (!confirmed.confirmed) return;
+        const text = new TextDecoder().decode(files[0]!.bytes);
+        const res = await bridge.importJson(text);
+        backupStatus.textContent = `Restored ${res.nodes} stored records. Reload SillyTavern to finish applying.`;
+        showToast("LumiAgent backup restored. Reload SillyTavern if an old session is open.", 5000);
+      } catch (err) {
+        backupStatus.textContent = `Restore failed: ${(err as Error).message}`;
+      }
+    });
+
     const status = el("div", "la-composer-status");
     status.setAttribute("role", "status");
     wrap.appendChild(status);
@@ -3836,9 +3895,12 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
           setChatPinned(msg.pinnedChatId !== null);
           if (state.autoPinNeeded && msg.pinnedChatId === null && msg.chats.length > 0) {
             state.autoPinNeeded = false;
-            const newestId = msg.chats[0]!.id;
-            if (state.sessionId) sendBackend({ type: "set_pinned_chat", sessionId: state.sessionId, chatId: newestId });
-            else state.pendingPinChatId = newestId;
+            const stExt = (window as { SillyTavern?: { getContext?: () => { extensionSettings?: Record<string, unknown> } } }).SillyTavern?.getContext?.()?.extensionSettings?.["lumiagent"] as { autoPinChat?: boolean } | undefined;
+            if (stExt?.autoPinChat !== false) {
+              const preferred = msg.chats.find((c) => c.isActive) ?? msg.chats[0]!;
+              if (state.sessionId) sendBackend({ type: "set_pinned_chat", sessionId: state.sessionId, chatId: preferred.id });
+              else state.pendingPinChatId = preferred.id;
+            }
           }
           for (const h of pushChatsListeners.handlers) h();
         }
@@ -4123,22 +4185,49 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
   render();
   refreshLists();
 
-  const adoptActiveChat = (): void => {
-    // Don't fight a restored / loaded session: if the user has one open, its
-    // character is the source of truth even when the host navigates to a chat
-    // for a different character.
-    if (state.sessionId || state.startingSession) return;
+  const adoptActiveChat = (fromEvent = false): void => {
     const active = ctx.getActiveChat();
     if (!active.characterId) return;
     if (state.characterId === active.characterId) return;
+    const stCfg = (window as { SillyTavern?: { getContext?: () => { extensionSettings?: Record<string, unknown> } } }).SillyTavern?.getContext?.()?.extensionSettings?.["lumiagent"] as { autoFollowCharacter?: boolean } | undefined;
+    const autoFollow = stCfg?.autoFollowCharacter !== false;
+    if (state.sessionId || state.startingSession) {
+      if (fromEvent && autoFollow && state.sessionId && !state.isGenerating && !state.startingSession && !state.compacting) {
+        sendBackend({ type: "set_focus", sessionId: state.sessionId, characterId: active.characterId });
+      }
+      return;
+    }
     state.characterId = active.characterId;
     charCombo.setValue(active.characterId, true);
     updateSessionBar();
     updateComposer();
     sendBackend({ type: "list_character_edits", characterId: active.characterId });
   };
-  adoptActiveChat();
-  const offChatSwitched = ctx.events.on("CHAT_SWITCHED", () => adoptActiveChat());
+  adoptActiveChat(false);
+  const offChatSwitched = ctx.events.on("CHAT_SWITCHED", () => adoptActiveChat(true));
+  const offQuickAction = ctx.events.on("LUMIAGENT_QUICK_ACTION", (payload) => {
+    const action = (payload as { action?: string } | null)?.action;
+    if (action === "open_workshop") {
+      openDiffs();
+      return;
+    }
+    if (action === "open_settings") {
+      openAgentSettingsModal();
+      return;
+    }
+    if (action === "toggle_pin") {
+      openChatPickerModal();
+      return;
+    }
+    if (action === "audit_card_chat") {
+      if (state.isGenerating || state.startingSession || state.compacting) {
+        showToast("LumiAgent is busy. Wait for the current run to finish.", 3500);
+        return;
+      }
+      setComposerText("Audit the currently focused character card, linked lorebook, and pinned chat for consistency, formatting issues, and improvement opportunities.");
+      void doSend();
+    }
+  });
 
   thread.addEventListener("scroll", onHistoryScroll, { passive: true });
 
@@ -4190,6 +4279,7 @@ export function mountDrawer(ctx: SpindleFrontendContext): () => void {
     for (const controller of frontendRequests.values()) controller.abort();
     frontendRequests.clear();
     offChatSwitched();
+    offQuickAction();
     tutorial.close();
     changeApprovals.destroy();
     charCombo.destroy();

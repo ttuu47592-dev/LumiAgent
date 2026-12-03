@@ -267,6 +267,8 @@ async function main(): Promise<void> {
     res.sendFile(resolve(rootDir, "manifest.json"));
   });
 
+  app.use("/assets", express.static(resolve(rootDir, "assets")));
+
   app.get("/index.js", (_req, res) => {
     const bundlePath = resolve(rootDir, "index.js");
     if (!existsSync(bundlePath)) {
@@ -282,12 +284,27 @@ async function main(): Promise<void> {
     res.json({ ok: true });
   });
 
+  app.post("/api/characters/edit", (_req, res) => {
+    res.json({ ok: true });
+  });
+
   app.post("/api/characters/create", (_req, res) => {
     res.json({ avatar: `char_${Date.now().toString(36)}.png` });
   });
 
   app.post("/api/characters/chats", (_req, res) => {
     res.json([]);
+  });
+
+  app.post("/api/sd/models", (_req, res) => {
+    res.json([{ value: "preview-sdxl", text: "Preview SDXL" }]);
+  });
+
+  app.post("/api/sd/generate", (_req, res) => {
+    res.json({
+      format: "png",
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+    });
   });
 
   app.post("/api/backends/chat-completions/generate", (req, res) => {

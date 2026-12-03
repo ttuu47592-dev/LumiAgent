@@ -8,39 +8,47 @@ const repo = resolve(here, "..");
 const outDir = resolve(repo, "src/generated");
 mkdirSync(outDir, { recursive: true });
 
-function toDataUrl(filePath, mimeType) {
-  const bytes = readFileSync(filePath);
-  return `data:${mimeType};base64,${bytes.toString("base64")}`;
+function assetHelperSnippet() {
+  return [
+    "function resolveAsset(rel: string): string {",
+    "  try {",
+    "    const base = import.meta.url;",
+    "    if (base) {",
+    '      const prefix = base.includes("/src/generated/") ? "../../" : "./";',
+    "      return new URL(prefix + rel, base).href;",
+    "    }",
+    "  } catch { /* ignore */ }",
+    "  return rel;",
+    "}",
+    "",
+  ].join("\n");
 }
 
-const mouseyUrl = toDataUrl(resolve(repo, "assets/branding/mousey.png"), "image/png");
 writeFileSync(
   resolve(outDir, "mousey.ts"),
-  `export const MOUSEY_SITTING_DATA_URL = ${JSON.stringify(mouseyUrl)};\n`,
+  `${assetHelperSnippet()}export const MOUSEY_SITTING_DATA_URL = resolveAsset("assets/branding/mousey.png");\n`,
 );
 
-const bloodUrl = toDataUrl(resolve(repo, "assets/branding/blood.png"), "image/png");
 writeFileSync(
   resolve(outDir, "blood.ts"),
-  `export const BLOOD_POOL_DATA_URL = ${JSON.stringify(bloodUrl)};\n`,
+  `${assetHelperSnippet()}export const BLOOD_POOL_DATA_URL = resolveAsset("assets/branding/blood.png");\n`,
 );
 
-const poofUrl = toDataUrl(resolve(repo, "assets/branding/expressions/poof.gif"), "image/gif");
 writeFileSync(
   resolve(outDir, "poof.ts"),
-  `export const POOF_GIF_DATA_URL = ${JSON.stringify(poofUrl)};\n`,
+  `${assetHelperSnippet()}export const POOF_GIF_DATA_URL = resolveAsset("assets/branding/expressions/poof.gif");\n`,
 );
 
 const exprDir = resolve(repo, "assets/branding/expressions");
-const exprMap = {};
+const exprEntries = [];
 for (const name of readdirSync(exprDir).sort()) {
   if (!name.endsWith(".webp")) continue;
   const key = name.slice(0, -5);
-  exprMap[key] = toDataUrl(resolve(exprDir, name), "image/webp");
+  exprEntries.push(`  ${JSON.stringify(key)}: resolveAsset(${JSON.stringify(`assets/branding/expressions/${name}`)}),`);
 }
 writeFileSync(
   resolve(outDir, "expressions.ts"),
-  `export const MOUSEY_EXPRESSIONS: Record<string, string> = ${JSON.stringify(exprMap, null, 2)};\n`,
+  `${assetHelperSnippet()}export const MOUSEY_EXPRESSIONS: Record<string, string> = {\n${exprEntries.join("\n")}\n};\n`,
 );
 
 const readmePath = resolve(repo, ".github/README.md");

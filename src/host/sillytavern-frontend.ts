@@ -25,6 +25,18 @@ interface SavedWidgetPos {
   yRatio: number;
 }
 
+interface LumiAgentStExtensionSettings {
+  openOnStartup?: boolean;
+  showFloatingWidget?: boolean;
+  autoFollowCharacter?: boolean;
+  autoPinChat?: boolean;
+  reduceMotion?: boolean;
+}
+
+export interface SillyTavernFrontendOptions {
+  ensureRuntimeReady?: () => Promise<void>;
+}
+
 const HOST_CSS = `
 :root {
   --la-vv-top: 0px;
@@ -265,6 +277,15 @@ const HOST_CSS = `
   flex-direction: column;
 }
 
+@keyframes la-st-orb-pulse {
+  0%, 100% {
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 0 0 2px color-mix(in srgb, var(--lumiverse-primary) 65%, transparent);
+  }
+  50% {
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5), 0 0 0 5px color-mix(in srgb, var(--lumiverse-primary) 28%, transparent);
+  }
+}
+
 #la_st_floating_widget {
   position: fixed;
   width: ${WIDGET_SIZE}px;
@@ -304,11 +325,56 @@ const HOST_CSS = `
   transform: scale(0.8);
 }
 
+#la_st_floating_widget.is-working {
+  border-color: var(--lumiverse-primary);
+  animation: la-st-orb-pulse 1.6s ease-in-out infinite;
+}
+
+#la_st_floating_widget.is-attention {
+  border-color: var(--lumiverse-warning);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5), 0 0 0 2px color-mix(in srgb, var(--lumiverse-warning) 55%, transparent);
+}
+
+#la_st_floating_widget.is-error {
+  border-color: var(--lumiverse-danger);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5), 0 0 0 2px color-mix(in srgb, var(--lumiverse-danger) 60%, transparent);
+}
+
+#la_st_floating_widget .la-st-widget-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--lumiverse-warning);
+  border: 2px solid var(--lumiverse-bg-dark);
+  display: none;
+  pointer-events: none;
+}
+
+#la_st_floating_widget.has-unread .la-st-widget-badge {
+  display: block;
+}
+
+#la_st_floating_widget.is-error .la-st-widget-badge {
+  background: var(--lumiverse-danger);
+}
+
 #la_st_floating_widget svg {
   width: 24px;
   height: 24px;
   color: var(--lumiverse-primary);
   pointer-events: none;
+}
+
+.la-st-window-loading {
+  margin: auto;
+  padding: 20px;
+  text-align: center;
+  font-family: var(--lumiverse-font-family);
+  font-size: 13px;
+  color: var(--lumiverse-text-muted);
 }
 
 #la_st_topbar_btn {
@@ -382,10 +448,48 @@ const HOST_CSS = `
   cursor: pointer;
 }
 
+.la-st-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .la-st-settings-hint {
   margin: 0;
   font-size: 12px;
   opacity: 0.78;
+}
+
+.la-st-settings-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--lumiverse-primary-text);
+  min-height: 16px;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .la-st-backdrop,
+  .la-st-window-shell,
+  #la_st_floating_widget,
+  .spindle-modal-backdrop {
+    backdrop-filter: none !important;
+  }
+}
+
+body.la-reduce-motion .la-st-backdrop,
+body.la-reduce-motion .la-st-window-shell,
+body.la-reduce-motion #la_st_floating_widget,
+body.la-reduce-motion .spindle-modal-backdrop {
+  backdrop-filter: none !important;
+}
+
+body.la-reduce-motion .la-drawer,
+body.la-reduce-motion .la-drawer *,
+body.la-reduce-motion .la-st-window-shell,
+body.la-reduce-motion #la_st_floating_widget,
+body.la-reduce-motion .la-st-backdrop {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
 }
 
 .spindle-modal-backdrop {
@@ -649,9 +753,21 @@ function saveWidgetPos(pos: SavedWidgetPos): void {
   }
 }
 
+function getLumiAgentExtCfg(st: STContext): LumiAgentStExtensionSettings {
+  st.extensionSettings ??= {};
+  const existing = st.extensionSettings["lumiagent"];
+  if (!existing || typeof existing !== "object") {
+    const fresh: LumiAgentStExtensionSettings = {};
+    st.extensionSettings["lumiagent"] = fresh;
+    return fresh;
+  }
+  return existing as LumiAgentStExtensionSettings;
+}
+
 export function createSillyTavernFrontend(
   transport: SillyTavernTransport,
   getStContext: () => STContext,
+  options?: SillyTavernFrontendOptions,
 ): {
   ctx: SpindleFrontendContext;
   cleanup(): void;
@@ -729,17 +845,41 @@ export function createSillyTavernFrontend(
   windowBody.className = "la-st-window-body";
   windowShell.append(chrome, windowBody);
 
+  const windowLoading = document.createElement("div");
+  windowLoading.className = "la-st-window-loading";
+  windowLoading.textContent = "Loading LumiAgent...";
+
   const floatingWidget = document.createElement("button");
   floatingWidget.id = "la_st_floating_widget";
   floatingWidget.type = "button";
   floatingWidget.setAttribute("aria-label", "Open LumiAgent floating window");
-  floatingWidget.title = "Open LumiAgent (drag to move)";
-  floatingWidget.innerHTML = ICON_LUMIAGENT;
+  floatingWidget.title = "Open LumiAgent (drag to move, hold or right-click for actions)";
+  floatingWidget.innerHTML = `${ICON_LUMIAGENT}<span class="la-st-widget-badge" aria-hidden="true"></span>`;
 
   document.body.append(floatingWidget, backdrop, windowShell);
 
   let widgetPos = loadWidgetPos();
   let widgetEnabled = true;
+  let orbWorking = false;
+  let orbAttention = false;
+  let orbError = false;
+  let orbUnread = false;
+  const activeWorkingSessions = new Set<string>();
+  const activePendingRpcs = new Set<string>();
+
+  const syncOrbClasses = (): void => {
+    floatingWidget.classList.toggle("is-working", orbWorking);
+    floatingWidget.classList.toggle("is-attention", !orbWorking && !orbError && orbAttention);
+    floatingWidget.classList.toggle("is-error", !orbWorking && orbError);
+    floatingWidget.classList.toggle("has-unread", orbUnread);
+  };
+
+  const clearOrbAttention = (): void => {
+    orbUnread = false;
+    orbError = false;
+    if (activePendingRpcs.size === 0) orbAttention = false;
+    syncOrbClasses();
+  };
 
   const positionFloatingWidget = (): void => {
     const vv = window.visualViewport;
@@ -768,13 +908,118 @@ export function createSillyTavernFrontend(
   window.addEventListener("resize", positionFloatingWidget);
   window.visualViewport?.addEventListener("resize", positionFloatingWidget);
 
-  // Drag vs tap handling for the persistent floating orb.
+  let topbarBtn: HTMLElement | null = null;
+  let extMenuItem: HTMLElement | null = null;
+  let settingsDrawer: HTMLElement | null = null;
+  let runtimeBooted = !options?.ensureRuntimeReady;
+  let runtimeBootPromise: Promise<void> | null = null;
+
+  const ensureRuntimeLoaded = async (): Promise<void> => {
+    if (runtimeBooted) return;
+    if (!runtimeBootPromise) {
+      if (windowBody.childElementCount === 0) {
+        windowBody.appendChild(windowLoading);
+      }
+      runtimeBootPromise = Promise.resolve(options?.ensureRuntimeReady?.())
+        .then(() => {
+          runtimeBooted = true;
+        })
+        .catch((err) => {
+          windowLoading.textContent = `Startup failed: ${(err as Error).message}`;
+          runtimeBootPromise = null;
+          throw err;
+        });
+    }
+    await runtimeBootPromise;
+  };
+
+  const setWindowOpenAsync = async (next: boolean): Promise<void> => {
+    windowOpen = next;
+    syncVisualViewport();
+    windowShell.classList.toggle("is-open", next);
+    backdrop.classList.toggle("is-open", next);
+    topbarBtn?.classList.toggle("is-active", next);
+    topbarBtn?.classList.toggle("selected", next);
+    syncFloatingWidgetVisibility();
+    if (next) {
+      clearOrbAttention();
+      await ensureRuntimeLoaded();
+      for (const fn of activateHandlers) {
+        try {
+          fn();
+        } catch {
+          /* */
+        }
+      }
+    }
+  };
+
+  const setWindowOpen = (next: boolean): void => {
+    void setWindowOpenAsync(next).catch((err) => {
+      console.error("[lumiagent] failed to open window:", err);
+    });
+  };
+
+  const toggleWindow = (): void => setWindowOpen(!windowOpen);
+  windowCloseBtn.addEventListener("click", () => setWindowOpen(false));
+  backdrop.addEventListener("click", () => setWindowOpen(false));
+
+  const runQuickAction = async (
+    action: "audit_card_chat" | "open_workshop" | "toggle_pin" | "open_settings",
+  ): Promise<void> => {
+    await setWindowOpenAsync(true);
+    emitFrontendEvent("LUMIAGENT_QUICK_ACTION", { action });
+  };
+
+  let lastQuickMenuAt = 0;
+  const openWidgetQuickMenu = async (x: number, y: number): Promise<void> => {
+    const now = Date.now();
+    if (now - lastQuickMenuAt < 450) return;
+    lastQuickMenuAt = now;
+    const res = await showContextMenu({
+      position: { x, y },
+      items: [
+        { type: "item", key: "open", label: "Open LumiAgent" },
+        { type: "item", key: "audit_card_chat", label: "Audit active card & chat" },
+        { type: "item", key: "open_workshop", label: "Open Workshop (edits & files)" },
+        { type: "item", key: "toggle_pin", label: "Pin / switch chat" },
+        { type: "item", key: "open_settings", label: "LumiAgent settings" },
+        { type: "divider", key: "div_1", label: "" },
+        { type: "item", key: "hide_widget", label: "Hide widget for this session", danger: true },
+      ],
+    });
+    if (!res.selectedKey) return;
+    if (res.selectedKey === "open") {
+      setWindowOpen(true);
+    } else if (
+      res.selectedKey === "audit_card_chat" ||
+      res.selectedKey === "open_workshop" ||
+      res.selectedKey === "toggle_pin" ||
+      res.selectedKey === "open_settings"
+    ) {
+      await runQuickAction(res.selectedKey);
+    } else if (res.selectedKey === "hide_widget") {
+      widgetEnabled = false;
+      syncFloatingWidgetVisibility();
+    }
+  };
+
+  // Drag vs tap vs long-press handling for the floating orb.
   let dragPointerId: number | null = null;
   let dragStartX = 0;
   let dragStartY = 0;
   let dragOriginX = 0;
   let dragOriginY = 0;
   let didDrag = false;
+  let longPressTriggered = false;
+  let longPressTimer: number | null = null;
+
+  const clearLongPress = (): void => {
+    if (longPressTimer !== null) {
+      window.clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  };
 
   floatingWidget.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0 && ev.pointerType === "mouse") return;
@@ -785,6 +1030,16 @@ export function createSillyTavernFrontend(
     dragOriginX = rect.left;
     dragOriginY = rect.top;
     didDrag = false;
+    longPressTriggered = false;
+    clearLongPress();
+    longPressTimer = window.setTimeout(() => {
+      longPressTimer = null;
+      if (dragPointerId !== ev.pointerId || didDrag) return;
+      longPressTriggered = true;
+      dragPointerId = null;
+      floatingWidget.classList.remove("is-dragging");
+      void openWidgetQuickMenu(ev.clientX, ev.clientY);
+    }, 460);
     floatingWidget.setPointerCapture(ev.pointerId);
   });
 
@@ -794,6 +1049,7 @@ export function createSillyTavernFrontend(
     const dy = ev.clientY - dragStartY;
     if (!didDrag && Math.hypot(dx, dy) > 6) {
       didDrag = true;
+      clearLongPress();
       floatingWidget.classList.add("is-dragging");
     }
     if (!didDrag) return;
@@ -809,9 +1065,14 @@ export function createSillyTavernFrontend(
   });
 
   const endWidgetDrag = (ev: PointerEvent): void => {
+    clearLongPress();
     if (dragPointerId !== ev.pointerId) return;
     dragPointerId = null;
     floatingWidget.classList.remove("is-dragging");
+    if (longPressTriggered) {
+      longPressTriggered = false;
+      return;
+    }
     if (didDrag) {
       const rect = floatingWidget.getBoundingClientRect();
       const vv = window.visualViewport;
@@ -833,8 +1094,17 @@ export function createSillyTavernFrontend(
 
   floatingWidget.addEventListener("pointerup", endWidgetDrag);
   floatingWidget.addEventListener("pointercancel", () => {
+    clearLongPress();
+    dragPointerId = null;
+    longPressTriggered = false;
+    floatingWidget.classList.remove("is-dragging");
+  });
+  floatingWidget.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    clearLongPress();
     dragPointerId = null;
     floatingWidget.classList.remove("is-dragging");
+    void openWidgetQuickMenu(ev.clientX, ev.clientY);
   });
 
   // Desktop window header drag so users can reposition the floating window.
@@ -879,33 +1149,6 @@ export function createSillyTavernFrontend(
   chrome.addEventListener("pointerup", endWinDrag);
   chrome.addEventListener("pointercancel", endWinDrag);
 
-  let topbarBtn: HTMLElement | null = null;
-  let extMenuItem: HTMLElement | null = null;
-  let settingsDrawer: HTMLElement | null = null;
-
-  const setWindowOpen = (next: boolean): void => {
-    windowOpen = next;
-    syncVisualViewport();
-    windowShell.classList.toggle("is-open", next);
-    backdrop.classList.toggle("is-open", next);
-    topbarBtn?.classList.toggle("is-active", next);
-    topbarBtn?.classList.toggle("selected", next);
-    syncFloatingWidgetVisibility();
-    if (next) {
-      for (const fn of activateHandlers) {
-        try {
-          fn();
-        } catch {
-          /* */
-        }
-      }
-    }
-  };
-
-  const toggleWindow = (): void => setWindowOpen(!windowOpen);
-  windowCloseBtn.addEventListener("click", () => setWindowOpen(false));
-  backdrop.addEventListener("click", () => setWindowOpen(false));
-
   const mountSillyTavernLaunchers = (): void => {
     const topHolder = document.querySelector("#top-settings-holder");
     if (topHolder && !document.getElementById("la_st_topbar_btn")) {
@@ -949,12 +1192,12 @@ export function createSillyTavernFrontend(
       document.querySelector("#extensions_settings");
     if (settingsRoot && !document.getElementById("la_st_settings_drawer")) {
       const st = getStContext();
-      st.extensionSettings ??= {};
-      const extCfg = ((st.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined) ??= {});
+      const extCfg = getLumiAgentExtCfg(st);
       if (extCfg.showFloatingWidget === false) {
         widgetEnabled = false;
         syncFloatingWidgetVisibility();
       }
+      document.body.classList.toggle("la-reduce-motion", Boolean(extCfg.reduceMotion));
 
       const wrap = document.createElement("div");
       wrap.id = "la_st_settings_drawer";
@@ -980,35 +1223,43 @@ export function createSillyTavernFrontend(
       openBtn.textContent = "Open LumiAgent Window";
       openBtn.addEventListener("click", () => setWindowOpen(true));
 
-      const widgetLabel = document.createElement("label");
-      widgetLabel.className = "la-st-settings-check";
-      const widgetCheckbox = document.createElement("input");
-      widgetCheckbox.type = "checkbox";
-      widgetCheckbox.checked = extCfg.showFloatingWidget !== false;
-      widgetCheckbox.addEventListener("change", () => {
-        const curSt = getStContext();
-        curSt.extensionSettings ??= {};
-        const cfg = ((curSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined) ??= {});
-        cfg.showFloatingWidget = widgetCheckbox.checked;
-        widgetEnabled = widgetCheckbox.checked;
-        syncFloatingWidgetVisibility();
-        curSt.saveSettingsDebounced?.();
-      });
-      widgetLabel.append(widgetCheckbox, Object.assign(document.createElement("span"), { textContent: "Show floating chat widget" }));
+      const makeToggle = (labelText: string, checked: boolean, onChange: (checked: boolean, stCtx: STContext) => void): HTMLLabelElement => {
+        const lbl = document.createElement("label");
+        lbl.className = "la-st-settings-check";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = checked;
+        cb.addEventListener("change", () => {
+          const curSt = getStContext();
+          onChange(cb.checked, curSt);
+          curSt.saveSettingsDebounced?.();
+        });
+        lbl.append(cb, Object.assign(document.createElement("span"), { textContent: labelText }));
+        return lbl;
+      };
 
-      const startupLabel = document.createElement("label");
-      startupLabel.className = "la-st-settings-check";
-      const startupCheckbox = document.createElement("input");
-      startupCheckbox.type = "checkbox";
-      startupCheckbox.checked = Boolean(extCfg.openOnStartup);
-      startupCheckbox.addEventListener("change", () => {
-        const curSt = getStContext();
-        curSt.extensionSettings ??= {};
-        const cfg = ((curSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined) ??= {});
-        cfg.openOnStartup = startupCheckbox.checked;
-        curSt.saveSettingsDebounced?.();
+      const widgetLabel = makeToggle("Show floating chat widget", extCfg.showFloatingWidget !== false, (checked, curSt) => {
+        getLumiAgentExtCfg(curSt).showFloatingWidget = checked;
+        widgetEnabled = checked;
+        syncFloatingWidgetVisibility();
       });
-      startupLabel.append(startupCheckbox, Object.assign(document.createElement("span"), { textContent: "Open window on startup" }));
+
+      const startupLabel = makeToggle("Open window on startup", Boolean(extCfg.openOnStartup), (checked, curSt) => {
+        getLumiAgentExtCfg(curSt).openOnStartup = checked;
+      });
+
+      const autoFollowLabel = makeToggle("Auto-follow active SillyTavern character", extCfg.autoFollowCharacter !== false, (checked, curSt) => {
+        getLumiAgentExtCfg(curSt).autoFollowCharacter = checked;
+      });
+
+      const autoPinLabel = makeToggle("Auto-pin active SillyTavern chat", extCfg.autoPinChat !== false, (checked, curSt) => {
+        getLumiAgentExtCfg(curSt).autoPinChat = checked;
+      });
+
+      const reduceMotionLabel = makeToggle("Low-RAM / reduce motion mode (Termux)", Boolean(extCfg.reduceMotion), (checked, curSt) => {
+        getLumiAgentExtCfg(curSt).reduceMotion = checked;
+        document.body.classList.toggle("la-reduce-motion", checked);
+      });
 
       const resetBtn = document.createElement("button");
       resetBtn.type = "button";
@@ -1020,11 +1271,103 @@ export function createSillyTavernFrontend(
         positionFloatingWidget();
       });
 
+      const backupRow = document.createElement("div");
+      backupRow.className = "la-st-settings-row";
+      const exportBtn = document.createElement("button");
+      exportBtn.type = "button";
+      exportBtn.className = "menu_button la-st-settings-btn la-st-settings-btn-secondary";
+      exportBtn.textContent = "Export backup JSON";
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "menu_button la-st-settings-btn la-st-settings-btn-secondary";
+      importBtn.textContent = "Restore backup JSON";
+      backupRow.append(exportBtn, importBtn);
+
+      const backupStatus = document.createElement("p");
+      backupStatus.className = "la-st-settings-status";
+
+      type BackupBridge = { exportJson?: () => Promise<string>; importJson?: (raw: string) => Promise<{ nodes: number }> };
+      const getBackupBridge = (): BackupBridge | undefined => (globalThis as { __lumiagentBackup?: BackupBridge }).__lumiagentBackup;
+
+      exportBtn.addEventListener("click", async () => {
+        const bridge = getBackupBridge();
+        if (!bridge?.exportJson) {
+          backupStatus.textContent = "Backup bridge unavailable.";
+          return;
+        }
+        exportBtn.disabled = true;
+        try {
+          const json = await bridge.exportJson();
+          const blob = new Blob([json], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `lumiagent-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          a.style.display = "none";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          backupStatus.textContent = `Exported ${(json.length / 1024).toFixed(1)} KB backup.`;
+        } catch (err) {
+          backupStatus.textContent = `Export failed: ${(err as Error).message}`;
+        } finally {
+          exportBtn.disabled = false;
+        }
+      });
+
+      importBtn.addEventListener("click", () => {
+        const bridge = getBackupBridge();
+        if (!bridge?.importJson) {
+          backupStatus.textContent = "Backup bridge unavailable.";
+          return;
+        }
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".json,application/json";
+        input.style.display = "none";
+        input.addEventListener("change", async () => {
+          const file = input.files?.[0];
+          input.remove();
+          if (!file) return;
+          const confirmRes = await showConfirm({
+            title: "Restore LumiAgent backup?",
+            message: "Restoring replaces LumiAgent sessions, workspace files, edit ledgers, and extension settings with the backup file.",
+            variant: "warning",
+            confirmLabel: "Restore backup",
+          });
+          if (!confirmRes.confirmed) return;
+          importBtn.disabled = true;
+          try {
+            const raw = await file.text();
+            const res = await bridge.importJson!(raw);
+            backupStatus.textContent = `Restored ${res.nodes} stored records. Reload to apply sessions.`;
+          } catch (err) {
+            backupStatus.textContent = `Restore failed: ${(err as Error).message}`;
+          } finally {
+            importBtn.disabled = false;
+          }
+        });
+        document.body.appendChild(input);
+        input.click();
+      });
+
       const hint = document.createElement("p");
       hint.className = "la-st-settings-hint";
-      hint.textContent = "Drag the floating widget to dock on either edge, or run /lumiagent in chat.";
+      hint.textContent = "Drag the floating widget to dock on either edge, hold/right-click for quick actions, or run /lumiagent in chat.";
 
-      controls.append(openBtn, widgetLabel, startupLabel, resetBtn, hint);
+      controls.append(
+        openBtn,
+        widgetLabel,
+        startupLabel,
+        autoFollowLabel,
+        autoPinLabel,
+        reduceMotionLabel,
+        resetBtn,
+        backupRow,
+        backupStatus,
+        hint,
+      );
       content.appendChild(controls);
 
       header.addEventListener("click", () => {
@@ -1068,17 +1411,77 @@ export function createSillyTavernFrontend(
     /* command registration is optional */
   }
 
-  initialSt.extensionSettings ??= {};
-  const initCfg = initialSt.extensionSettings["lumiagent"] as { openOnStartup?: boolean; showFloatingWidget?: boolean } | undefined;
-  if (initCfg?.showFloatingWidget === false) {
+  const initCfg = getLumiAgentExtCfg(initialSt);
+  if (initCfg.showFloatingWidget === false) {
     widgetEnabled = false;
   }
+  document.body.classList.toggle("la-reduce-motion", Boolean(initCfg.reduceMotion));
   syncFloatingWidgetVisibility();
-  if (Boolean(initCfg?.openOnStartup)) {
-    setWindowOpen(true);
+  if (Boolean(initCfg.openOnStartup)) {
+    queueMicrotask(() => setWindowOpen(true));
   }
 
   const offBackend = transport.registerFrontendReceiver((msg) => {
+    if (msg && typeof msg === "object") {
+      const m = msg as {
+        type?: string;
+        sessionId?: string;
+        rpcId?: string;
+        op?: string;
+        status?: { sessionId?: string; phase?: string; lastAssistantStatus?: string | null };
+      };
+      if (m.type === "session_status" && m.status?.sessionId) {
+        if (m.status.phase === "generating" || m.status.phase === "compacting") {
+          activeWorkingSessions.add(m.status.sessionId);
+        } else {
+          activeWorkingSessions.delete(m.status.sessionId);
+        }
+        orbWorking = activeWorkingSessions.size > 0;
+        syncOrbClasses();
+      } else if (m.type === "compaction_started" && m.sessionId) {
+        activeWorkingSessions.add(m.sessionId);
+        orbWorking = true;
+        syncOrbClasses();
+      } else if (m.type === "compaction_completed" && m.sessionId) {
+        activeWorkingSessions.delete(m.sessionId);
+        orbWorking = activeWorkingSessions.size > 0;
+        if (!windowOpen) {
+          orbAttention = true;
+          orbUnread = true;
+        }
+        syncOrbClasses();
+      } else if (m.type === "generation_done") {
+        if (m.sessionId) activeWorkingSessions.delete(m.sessionId);
+        orbWorking = activeWorkingSessions.size > 0;
+        if (!windowOpen) {
+          orbAttention = true;
+          orbUnread = true;
+        }
+        syncOrbClasses();
+      } else if (m.type === "generation_cancelled") {
+        if (m.sessionId) activeWorkingSessions.delete(m.sessionId);
+        orbWorking = activeWorkingSessions.size > 0;
+        syncOrbClasses();
+      } else if (m.type === "generation_error") {
+        if (m.sessionId) activeWorkingSessions.delete(m.sessionId);
+        orbWorking = activeWorkingSessions.size > 0;
+        if (!windowOpen) {
+          orbError = true;
+          orbUnread = true;
+        }
+        syncOrbClasses();
+      } else if (m.type === "frontend_rpc_request" && m.rpcId && (m.op === "ask_user_question" || m.op === "approve_change")) {
+        activePendingRpcs.add(m.rpcId);
+        orbAttention = true;
+        if (!windowOpen) orbUnread = true;
+        syncOrbClasses();
+      } else if (m.type === "frontend_rpc_cancel" && m.rpcId) {
+        activePendingRpcs.delete(m.rpcId);
+        if (activePendingRpcs.size === 0) orbAttention = false;
+        syncOrbClasses();
+      }
+    }
+
     for (const fn of messageListeners) {
       try {
         fn(msg);
@@ -1112,6 +1515,7 @@ export function createSillyTavernFrontend(
 
   const stEventTypes = initialSt.eventTypes ?? initialSt.event_types ?? {};
   const onChatOrCharChanged = (): void => {
+    if (!runtimeBooted) return;
     const st = getStContext();
     const charIdx = st.characterId !== undefined && st.characterId !== null && st.characterId !== ""
       ? Number(st.characterId)
@@ -1128,7 +1532,7 @@ export function createSillyTavernFrontend(
   bindStEvent(stEventTypes["CHAT_CHANGED"] ?? "chat_id_changed", onChatOrCharChanged);
   bindStEvent(stEventTypes["CHARACTER_PAGE_LOADED"] ?? "character_page_loaded", onChatOrCharChanged);
   bindStEvent(stEventTypes["SETTINGS_UPDATED"] ?? "settings_updated", () => {
-    void transport.dispatchFrontendMessage({ type: "list_connections" }, clientId);
+    if (runtimeBooted) void transport.dispatchFrontendMessage({ type: "list_connections" }, clientId);
   });
   bindStEvent(stEventTypes["APP_READY"] ?? "app_ready", () => {
     mountSillyTavernLaunchers();
@@ -1552,6 +1956,14 @@ export function createSillyTavernFrontend(
     deferReady() {},
     sendToBackend(payload: unknown): void {
       if (disposed) return;
+      if (payload && typeof payload === "object") {
+        const p = payload as { type?: string; rpcId?: string };
+        if (p.type === "frontend_rpc_response" && p.rpcId) {
+          activePendingRpcs.delete(p.rpcId);
+          if (activePendingRpcs.size === 0) orbAttention = false;
+          syncOrbClasses();
+        }
+      }
       void transport.dispatchFrontendMessage(payload, clientId).catch((err) => {
         console.error("[lumiagent] sendToBackend failed:", err);
       });
@@ -1569,6 +1981,7 @@ export function createSillyTavernFrontend(
     ctx: ctx as unknown as SpindleFrontendContext,
     cleanup() {
       disposed = true;
+      clearLongPress();
       offBackend();
       for (const unbind of stCleanups) unbind();
       window.removeEventListener("resize", syncVisualViewport);

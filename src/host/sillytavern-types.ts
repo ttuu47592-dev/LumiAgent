@@ -108,6 +108,16 @@ export interface STConnectionProfile {
   [key: string]: unknown;
 }
 
+export interface STPresetManager {
+  getAllPresets?(): string[];
+  getSelectedPresetName?(): string;
+  getPresetList?(): { presets?: Record<string, unknown>; preset_names?: Record<string, number> };
+  getCompletionPresetByName?(name: string): Record<string, unknown> | undefined;
+  savePreset?(name: string, settings?: Record<string, unknown>, opts?: { skipUpdate?: boolean }): Promise<void>;
+  deletePreset?(name: string): Promise<boolean | void>;
+  selectPreset?(name: string): Promise<void> | void;
+}
+
 export interface STContext {
   characters: STCharacter[];
   characterId?: number | string;
@@ -116,7 +126,11 @@ export interface STContext {
   chat: STChatMessage[];
   chatId?: string;
   getCurrentChatId?(): string;
-  chatMetadata?: Record<string, unknown>;
+  chatMetadata?: {
+    variables?: Record<string, string>;
+    regex_scripts?: STRegexScript[];
+    [key: string]: unknown;
+  };
   name1?: string;
   name2?: string;
   userAvatar?: string;
@@ -125,12 +139,34 @@ export interface STContext {
   onlineStatus?: string;
   worldNames?: string[];
   world_names?: string[];
+  worldInfo?: {
+    globalSelect?: string[];
+    [key: string]: unknown;
+  };
   loadWorldInfo?(name: string): Promise<STWorldInfo | null>;
   saveWorldInfo?(name: string, data: STWorldInfo, immediately?: boolean): Promise<void>;
   createNewWorldInfo?(name: string, options?: { interactive?: boolean }): Promise<boolean>;
   deleteWorldInfo?(name: string): Promise<boolean>;
   extensionSettings: {
     regex?: STRegexScript[];
+    world_info?: {
+      globalSelect?: string[];
+      [key: string]: unknown;
+    };
+    sd?: {
+      source?: string;
+      model?: string;
+      steps?: number;
+      cfg_scale?: number;
+      width?: number;
+      height?: number;
+      sampler?: string;
+      scheduler?: string;
+      style?: string;
+      prompt_prefix?: string;
+      negative_prefix?: string;
+      [key: string]: unknown;
+    };
     connectionManager?: {
       selectedProfile?: string;
       profiles?: STConnectionProfile[];
@@ -145,6 +181,7 @@ export interface STContext {
     persona_descriptions?: Record<
       string,
       {
+        title?: string;
         description?: string;
         position?: number;
         depth?: number;
@@ -155,12 +192,8 @@ export interface STContext {
     [key: string]: unknown;
   };
   chatCompletionSettings?: Record<string, unknown>;
-  getPresetManager?(api?: string): {
-    getAllPresets?(): string[];
-    getSelectedPresetName?(): string;
-    getPresetList?(): { presets?: Record<string, unknown>; preset_names?: Record<string, number> };
-    savePreset?(name: string, settings?: Record<string, unknown>): Promise<void>;
-  } | null;
+  textCompletionSettings?: Record<string, unknown>;
+  getPresetManager?(api?: string): STPresetManager | null;
   ConnectionManagerRequestService?: {
     sendRequest(
       profileId: string,
@@ -171,8 +204,9 @@ export interface STContext {
     ): Promise<unknown>;
   };
   ChatCompletionService?: {
-    createRequestData?(custom?: Record<string, unknown>): unknown;
-    sendRequest?(data: unknown, extractData?: boolean, signal?: AbortSignal): Promise<unknown>;
+    createRequestData?(custom?: Record<string, unknown>): Record<string, unknown>;
+    sendRequest?(data: Record<string, unknown>, extractData?: boolean, signal?: AbortSignal): Promise<unknown>;
+    processRequest?(custom?: Record<string, unknown>, options?: Record<string, unknown>, extractData?: boolean): Promise<unknown>;
   };
   generateRaw?(options: {
     prompt: string | Array<{ role: string; content: unknown }>;
