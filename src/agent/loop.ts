@@ -1,4 +1,5 @@
 import type { SpindleAPI } from "lumiverse-spindle-types";
+import { bytesToBase64 } from "../lib/bytes";
 import type {
   AgentEvent,
   EditLogEntry,
@@ -53,7 +54,7 @@ async function hydrateImageRefs(
       if (p.type !== "image" || !p.path || p.data.length > 0) { parts.push(p); continue; }
       let b64 = cache.get(p.path);
       if (b64 === undefined) {
-        try { b64 = Buffer.from(await ws.readBinary(spindle, userId, p.path)).toString("base64"); }
+        try { b64 = bytesToBase64(await ws.readBinary(spindle, userId, p.path)); }
         catch { b64 = ""; }
         cache.set(p.path, b64);
       }

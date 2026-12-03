@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { base64ToBytes } from "../../lib/bytes";
 import { defineTool } from "./_framework";
 import * as workspace from "../../state/workspace";
 
@@ -50,7 +51,7 @@ export const captureUiTool = defineTool({
         !/^[A-Za-z0-9+/]+={0,2}$/.test(result.base64)
       )
         throw new Error("Invalid UI capture response.");
-      const bytes = new Uint8Array(Buffer.from(result.base64, "base64"));
+      const bytes = base64ToBytes(result.base64);
       if (bytes[0] !== 0xff || bytes[1] !== 0xd8)
         throw new Error("UI capture did not return a JPEG.");
       const path = `captures/${ctx.sessionId}/${Date.now()}-${await ctx.spindle.uuid.v4()}.jpg`;

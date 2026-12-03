@@ -1,3 +1,4 @@
+import { sha256Hex } from "../lib/bytes";
 import { createPatch, applyPatch } from "diff";
 import type { EditSurface, ScopeRef } from "../types";
 
@@ -70,17 +71,8 @@ function isSingleLine(s: string): boolean {
   return !s.includes("\n");
 }
 
-// SHA-256 over UTF-8 bytes. Uses Bun.CryptoHasher when available (backend),
-// falls back to Web Crypto for any browser/test path that imports this file.
-// Synchronous on Bun; async path is unused in production but kept for safety.
 export function sha256(text: string): string {
-  const g = globalThis as { Bun?: { CryptoHasher: new (alg: string) => { update(s: string): void; digest(enc: string): string } } };
-  if (g.Bun?.CryptoHasher) {
-    const h = new g.Bun.CryptoHasher("sha256");
-    h.update(text);
-    return h.digest("hex");
-  }
-  throw new Error("sha256 requires Bun.CryptoHasher; web fallback not implemented");
+  return sha256Hex(text);
 }
 
 export function fileKeyString(k: FileKey): string {

@@ -1,8 +1,9 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 
-const repo = resolve(import.meta.dir, "..");
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const host = resolve(repo, "..", "Lumiverse");
 const output = resolve(repo, "src/generated/lumiverse-docs.ts");
 const check = process.argv.includes("--check");

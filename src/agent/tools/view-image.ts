@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { base64ToBytes, bytesToBase64 } from "../../lib/bytes";
 import { defineTool } from "./_framework";
 import description from "../prompts/claude/tools/view-image/description.txt";
 import argPath from "../prompts/claude/tools/view-image/arg_path.txt";
@@ -46,7 +47,7 @@ export const viewImageTool = defineTool({
     try { bytes = await ws.readBinary(ctx.spindle, ctx.userId, input.path); }
     catch (err) { return { content: `Error reading '${input.path}': ${(err as Error).message}`, isError: true }; }
 
-    let data = Buffer.from(bytes).toString("base64");
+    let data = bytesToBase64(bytes);
     let mime = mimeForExt(ext);
     let outExt = ext;
     // Resize in the browser: the worker sandbox can't run image libraries. Falls
@@ -69,7 +70,7 @@ export const viewImageTool = defineTool({
     // Persist the (resized) bytes so the injected image is a path ref like a
     // composer attachment, not base64 in session history.
     const outPath = `attachments/${ctx.sessionId}/viewed-${makeAttachmentId()}.${outExt}`;
-    const bin = new Uint8Array(Buffer.from(data, "base64"));
+    const bin = base64ToBytes(data);
     try { await ws.writeBinary(ctx.spindle, ctx.userId, outPath, bin); }
     catch (err) { return { content: `Error caching image for view: ${(err as Error).message}`, isError: true }; }
     ctx.queueImage({ path: outPath, mime_type: mime, label: input.path });

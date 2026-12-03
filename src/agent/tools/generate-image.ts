@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { base64ToBytes, utf8ToBytes } from "../../lib/bytes";
 import type { ImageGenRequestDTO } from "lumiverse-spindle-types";
 import { defineTool } from "./_framework";
 import { recordChange, observeChange } from "./_change-history";
@@ -32,8 +33,8 @@ function decodeDataUrl(dataUrl: string): { mime: string; bytes: Uint8Array } | n
   if (!m) return null;
   const mime = m[1] || "image/png";
   const body = m[3] ?? "";
-  if (!m[2]) return { mime, bytes: new Uint8Array(Buffer.from(decodeURIComponent(body), "utf-8")) };
-  return { mime, bytes: new Uint8Array(Buffer.from(body, "base64")) };
+  if (!m[2]) return { mime, bytes: utf8ToBytes(decodeURIComponent(body)) };
+  return { mime, bytes: base64ToBytes(body) };
 }
 
 function extensionFor(mime: string): string {

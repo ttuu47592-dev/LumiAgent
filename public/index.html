@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LumiAgent for SillyTavern</title>
+  <meta name="description" content="SillyTavern extension workbench for character cards and lorebooks" />
+  <meta property="og:title" content="LumiAgent for SillyTavern" />
+  <meta property="og:description" content="SillyTavern extension workbench for character cards and lorebooks" />
+  <style>
+    :root {
+      --SmartThemeBodyColor: #e8e8ef;
+      --SmartThemeEmColor: #b7b7c8;
+      --SmartThemeUnderlineColor: #9370db;
+      --SmartThemeQuoteColor: #9370db;
+      --SmartThemeBlurTintColor: rgba(24, 24, 33, 0.94);
+      --SmartThemeChatTintColor: rgba(16, 16, 23, 0.96);
+      --SmartThemeBorderColor: rgba(255, 255, 255, 0.14);
+      --SmartThemeBlurStrength: 10px;
+      --mainFontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --monoFontFamily: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0d0d13;
+      color: var(--SmartThemeBodyColor);
+      font-family: var(--mainFontFamily);
+      overflow: hidden;
+    }
+
+    .st-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      width: 100%;
+    }
+
+    #top-settings-holder {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 44px;
+      padding: 0 14px;
+      background: rgba(19, 19, 27, 0.96);
+      border-bottom: 1px solid var(--SmartThemeBorderColor);
+      flex-shrink: 0;
+    }
+
+    .st-brand {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--SmartThemeEmColor);
+      margin-right: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .st-char-switch {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--SmartThemeBodyColor);
+      border: 1px solid var(--SmartThemeBorderColor);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-family: inherit;
+    }
+
+    .st-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 300px;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    @media (max-width: 860px) {
+      .st-workspace {
+        grid-template-columns: 1fr;
+      }
+      .st-sidebar {
+        display: none;
+      }
+    }
+
+    .st-chat-pane {
+      display: flex;
+      flex-direction: column;
+      padding: 18px;
+      gap: 14px;
+      overflow-y: auto;
+      background: radial-gradient(circle at top left, rgba(147, 112, 219, 0.09), transparent 45%), #101017;
+    }
+
+    .st-card-summary {
+      background: var(--SmartThemeBlurTintColor);
+      border: 1px solid var(--SmartThemeBorderColor);
+      border-radius: 10px;
+      padding: 14px;
+    }
+
+    .st-card-summary h2 {
+      margin: 0 0 6px;
+      font-size: 15px;
+    }
+
+    .st-card-summary p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--SmartThemeEmColor);
+      white-space: pre-wrap;
+    }
+
+    .st-chat-msg {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--SmartThemeBorderColor);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .st-chat-msg strong {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--SmartThemeQuoteColor);
+      font-size: 12px;
+    }
+
+    .st-sidebar {
+      border-left: 1px solid var(--SmartThemeBorderColor);
+      background: rgba(15, 15, 22, 0.96);
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .st-panel-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--SmartThemeEmColor);
+      margin-bottom: 6px;
+    }
+
+    #extensionsMenu, #extensions_settings2 {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .list-group-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--SmartThemeBorderColor);
+      background: rgba(255, 255, 255, 0.04);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .inline-drawer {
+      border: 1px solid var(--SmartThemeBorderColor);
+      border-radius: 8px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .inline-drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      font-size: 13px;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .inline-drawer-content {
+      padding: 8px 10px;
+      border-top: 1px solid var(--SmartThemeBorderColor);
+    }
+  </style>
+</head>
+<body>
+  <div class="st-shell">
+    <div id="top-settings-holder">
+      <div class="st-brand">
+        <span>SillyTavern Preview Host</span>
+        <select id="st-preview-char-select" class="st-char-switch" aria-label="Active SillyTavern character"></select>
+      </div>
+    </div>
+    <div class="st-workspace">
+      <main class="st-chat-pane">
+        <section class="st-card-summary" id="st-card-preview"></section>
+        <div id="st-chat-preview"></div>
+      </main>
+      <aside class="st-sidebar">
+        <div>
+          <div class="st-panel-title">Extensions Menu</div>
+          <div id="extensionsMenu"></div>
+        </div>
+        <div>
+          <div class="st-panel-title">Extension Settings</div>
+          <div id="extensions_settings2"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const listeners = new Map();
+      const eventTypes = {
+        APP_READY: "app_ready",
+        CHAT_CHANGED: "chat_id_changed",
+        CHARACTER_PAGE_LOADED: "character_page_loaded",
+        CHARACTER_EDITED: "character_edited",
+        SETTINGS_UPDATED: "settings_updated",
+      };
+
+      const worldStore = {
+        "Starlit Athenaeum Lore": {
+          entries: {
+            "0": {
+              uid: 0,
+              key: ["Athenaeum", "archive", "starlight"],
+              keysecondary: [],
+              comment: "The Starlit Athenaeum",
+              content: "A suspended obsidian library orbiting a pale dwarf star, cataloguing forgotten timelines.",
+              constant: true,
+              selective: false,
+              order: 100,
+              position: 0,
+              disable: false,
+              caseSensitive: false,
+              depth: 4,
+              probability: 100,
+              useProbability: true,
+            },
+            "1": {
+              uid: 1,
+              key: ["chrono-ink", "quill"],
+              keysecondary: [],
+              comment: "Chrono-Ink",
+              content: "Liquid silver pigment capable of anchoring erased memories back onto parchment.",
+              constant: false,
+              selective: false,
+              order: 90,
+              position: 1,
+              disable: false,
+              caseSensitive: false,
+              depth: 4,
+              probability: 100,
+              useProbability: true,
+            },
+          },
+        },
+      };
+
+      const characters = [
+        {
+          avatar: "seraphina.png",
+          name: "Seraphina",
+          description: "Head archivist of the Starlit Athenaeum, keeper of astral manuscripts and dead languages.",
+          personality: "Observant, dry-witted, fiercely protective of fragile folios.",
+          scenario: "Late evening inside the Observatory Wing while meteor dust drifts outside the dome.",
+          first_mes: "You're three minutes late, and the comet margin has already shifted. Hold the lantern steady while I copy this line.",
+          mes_example: "<START>\n{{user}}: What is that book?\n{{char}}: A ledger of promises nobody kept.",
+          creatorcomment: "Built for SillyTavern extension testing.",
+          tags: ["fantasy", "archivist", "mystery"],
+          data: {
+            name: "Seraphina",
+            description: "Head archivist of the Starlit Athenaeum, keeper of astral manuscripts and dead languages.",
+            personality: "Observant, dry-witted, fiercely protective of fragile folios.",
+            scenario: "Late evening inside the Observatory Wing while meteor dust drifts outside the dome.",
+            first_mes: "You're three minutes late, and the comet margin has already shifted. Hold the lantern steady while I copy this line.",
+            alternate_greetings: [
+              "Do not breathe on the silverleaf codex. What brought you up the spiral stair?"
+            ],
+            system_prompt: "",
+            post_history_instructions: "",
+            mes_example: "<START>\n{{user}}: What is that book?\n{{char}}: A ledger of promises nobody kept.",
+            creator_notes: "Built for SillyTavern extension testing.",
+            tags: ["fantasy", "archivist", "mystery"],
+            creator: "PreviewHost",
+            character_version: "1.0.0",
+            extensions: {
+              world: "Starlit Athenaeum Lore",
+              regex_scripts: [
+                {
+                  id: "regex_demo_1",
+                  scriptName: "Strip double spaces",
+                  findRegex: "/  +/g",
+                  replaceString: " ",
+                  placement: [2],
+                  disabled: false,
+                },
+              ],
+            },
+          },
+        },
+        {
+          avatar: "kaelen.png",
+          name: "Kaelen Vance",
+          description: "Signal artificer stationed at Orbital Relay 9.",
+          personality: "Pragmatic, terse, secretly sentimental.",
+          scenario: "Hull pressure dropped in Sector 4 during an ion storm.",
+          first_mes: "Grab a wrench or step back from the conduit. This bulkhead won't weld itself.",
+          tags: ["sci-fi", "engineer"],
+          data: {
+            name: "Kaelen Vance",
+            description: "Signal artificer stationed at Orbital Relay 9.",
+            personality: "Pragmatic, terse, secretly sentimental.",
+            scenario: "Hull pressure dropped in Sector 4 during an ion storm.",
+            first_mes: "Grab a wrench or step back from the conduit. This bulkhead won't weld itself.",
+            tags: ["sci-fi", "engineer"],
+            extensions: { regex_scripts: [] },
+          },
+        },
+      ];
+
+      const st = {
+        characters,
+        characterId: 0,
+        chatId: "Seraphina - Preview Session",
+        getCurrentChatId: () => st.chatId,
+        chatMetadata: { variables: { lantern_lit: "true" } },
+        name1: "Traveler",
+        name2: "Seraphina",
+        userAvatar: "traveler.png",
+        setUserAvatar: (av) => { st.userAvatar = av; },
+        mainApi: "openai",
+        worldNames: Object.keys(worldStore),
+        loadWorldInfo: async (name) => worldStore[name] ? structuredClone(worldStore[name]) : null,
+        saveWorldInfo: async (name, data) => {
+          worldStore[name] = structuredClone(data);
+          if (!st.worldNames.includes(name)) st.worldNames.push(name);
+          renderPreview();
+        },
+        createNewWorldInfo: async (name) => {
+          worldStore[name] = { entries: {} };
+          if (!st.worldNames.includes(name)) st.worldNames.push(name);
+          return true;
+        },
+        deleteWorldInfo: async (name) => {
+          delete worldStore[name];
+          st.worldNames = st.worldNames.filter((w) => w !== name);
+          return true;
+        },
+        chat: [
+          { name: "Seraphina", is_user: false, mes: characters[0].first_mes },
+          { name: "Traveler", is_user: true, mes: "Which shelf did that ledger come from?" },
+          { name: "Seraphina", is_user: false, mes: "Shelf Nine. The one that technically burned down forty years ago." },
+        ],
+        extensionSettings: {
+          regex: [],
+          variables: { global: { observatory_wing: "open" } },
+          connectionManager: { profiles: [] },
+          lumiagent: { openOnStartup: true },
+        },
+        powerUserSettings: {
+          personas: { "traveler.png": "Traveler" },
+          persona_descriptions: { "traveler.png": { description: "A visiting courier carrying sealed brass cylinders." } },
+        },
+        chatCompletionSettings: {
+          chat_completion_source: "custom",
+          custom_model: "gemini-2.5-flash",
+          temp_openai: 0.7,
+          openai_max_tokens: 4096,
+          prompts: [],
+        },
+        getPresetManager: () => ({
+          getAllPresets: () => ["Default", "Analytical"],
+          getSelectedPresetName: () => "Default",
+        }),
+        getRequestHeaders: () => ({}),
+        getCharacters: async () => {},
+        saveChat: async () => {},
+        saveChatConditional: async () => {},
+        saveMetadata: async () => {},
+        saveSettingsDebounced: () => {},
+        reloadCurrentChat: async () => renderPreview(),
+        updateMessageBlock: () => renderPreview(),
+        getTokenCount: (txt) => Math.max(1, Math.ceil(String(txt || "").length / 4)),
+        getTokenCountAsync: async (txt) => Math.max(1, Math.ceil(String(txt || "").length / 4)),
+        substituteParams: (txt) => String(txt || "").replaceAll("{{user}}", st.name1).replaceAll("{{char}}", st.characters[st.characterId]?.name || ""),
+        registerMacro: () => {},
+        unregisterMacro: () => {},
+        registerSlashCommand: () => {},
+        eventTypes,
+        eventSource: {
+          on: (ev, fn) => {
+            if (!listeners.has(ev)) listeners.set(ev, new Set());
+            listeners.get(ev).add(fn);
+          },
+          removeListener: (ev, fn) => listeners.get(ev)?.delete(fn),
+          emit: (ev, payload) => {
+            for (const fn of listeners.get(ev) || []) fn(payload);
+            renderPreview();
+          },
+        },
+      };
+
+      function renderPreview() {
+        const select = document.getElementById("st-preview-char-select");
+        if (select) {
+          select.innerHTML = st.characters.map((c, idx) => `<option value="${idx}" ${idx === Number(st.characterId) ? "selected" : ""}>${c.name}</option>`).join("");
+        }
+        const active = st.characters[Number(st.characterId)] || st.characters[0];
+        const cardEl = document.getElementById("st-card-preview");
+        if (cardEl && active) {
+          const desc = active.data?.description ?? active.description ?? "";
+          const wb = active.data?.extensions?.world ?? "None";
+          cardEl.innerHTML = `<h2>${active.name}</h2><p>${desc}\n\n<strong>Linked Lorebook:</strong> ${wb}</p>`;
+        }
+        const chatEl = document.getElementById("st-chat-preview");
+        if (chatEl) {
+          chatEl.innerHTML = st.chat.map((m) => `<div class="st-chat-msg"><strong>${m.name}</strong>${m.mes}</div>`).join("");
+        }
+      }
+
+      document.getElementById("st-preview-char-select").addEventListener("change", function (ev) {
+        st.characterId = Number(ev.target.value);
+        const active = st.characters[st.characterId];
+        st.name2 = active?.name || "";
+        st.chatId = `${active?.name || "Chat"} - Preview Session`;
+        st.chat = active ? [{ name: active.name, is_user: false, mes: active.first_mes || "" }] : [];
+        st.eventSource.emit(eventTypes.CHAT_CHANGED, st.chatId);
+      });
+
+      window.SillyTavern = { getContext: () => st };
+      renderPreview();
+    })();
+  </script>
+  <script type="module" src="/index.js"></script>
+</body>
+</html>

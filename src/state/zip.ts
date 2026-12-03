@@ -132,13 +132,22 @@ export function buildZip(entries: readonly ZipEntry[]): Uint8Array {
 
 // ─── Reader ───
 
-declare const Bun: { inflateSync(data: Uint8Array): Uint8Array };
-
 const SIG_LOCAL = 0x04034b50;
 const SIG_CENTRAL = 0x02014b50;
 const SIG_EOCD = 0x06054b50;
 
-export function parseZip(input: Uint8Array): ZipEntry[] {
+async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("zip: DEFLATE decompression requires DecompressionStream support");
+  }
+  const stream = new Blob([compressed as unknown as BlobPart])
+    .stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"));
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+export async function parseZip(input: Uint8Array): Promise<ZipEntry[]> {
   if (input.byteLength < 22) throw new Error("zip: too small");
   const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
   // EOCD lives in the last 65557 bytes (22-byte fixed header + up to 65535 of comment).
@@ -196,10 +205,7 @@ export function parseZip(input: Uint8Array): ZipEntry[] {
     if (method === 0) {
       bytes = compressed;
     } else if (method === 8) {
-      if (typeof Bun === "undefined" || typeof Bun.inflateSync !== "function") {
-        throw new Error("zip: DEFLATE requires Bun.inflateSync");
-      }
-      bytes = Bun.inflateSync(compressed);
+      bytes = await inflateRawBytes(compressed);
     } else {
       throw new Error(`zip: unsupported compression method ${method} for '${name}'`);
     }

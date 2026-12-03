@@ -10,6 +10,12 @@ export function uploadFile(
     onDiscard: (uploadId: string) => void;
   },
 ): Promise<string> {
+  const directStager = (globalThis as Record<string, unknown>).__lumiagentStageUpload as
+    | ((file: File, onProgress?: (fraction: number) => void) => Promise<string>)
+    | undefined;
+  if (typeof directStager === "function") {
+    return directStager(file, options.onProgress);
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     const uploadId = (): string | undefined => {

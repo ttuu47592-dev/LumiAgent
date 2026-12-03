@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { base64ToBytes } from "../../lib/bytes";
 import { defineTool } from "./_framework";
 import { spillOrReturn } from "./_io";
 import description from "../prompts/claude/tools/web-fetch/description.txt";
@@ -47,7 +48,7 @@ export const webFetchTool = defineTool({
       try { resp = await ctx.spindle.cors(url, { responseType: "arraybuffer", mediaType: "image" }) as CorsResponse; }
       catch (err) { return { content: `Error fetching image: ${(err as Error).message}`, isError: true }; }
       if (resp.status >= 400) return { content: `Error: HTTP ${resp.status} ${resp.statusText || ""} fetching ${url}`, isError: true };
-      const bytes = new Uint8Array(Buffer.from(resp.body, "base64"));
+      const bytes = base64ToBytes(resp.body);
       try {
         const caps = await ws.resolveUserCaps(ctx.spindle, ctx.userId);
         await ws.writeBinary(ctx.spindle, ctx.userId, input.save_to, bytes, caps);

@@ -3,17 +3,19 @@
   "version": "1.3.0",
   "private": true,
   "type": "module",
+  "main": "dist/server.mjs",
   "license": "GPL-3.0-or-later",
   "description": "Agentic LLM workbench for character cards",
   "scripts": {
-    "embed:icon": "bun run local/scripts/embed-icon.ts",
-    "embed:docs": "bun run scripts/embed-docs.ts",
-    "typecheck": "bun --bun tsc --noEmit",
-    "build:backend": "bun build src/backend.ts --outfile dist/backend.js --target bun",
-    "build:frontend": "bun build src/frontend.ts --outfile dist/frontend.js --target browser",
-    "build": "bun run embed:icon && bun run embed:docs && bun run check:docs && bun run typecheck && bun run build:backend && bun run build:frontend",
-    "deploy": "powershell.exe -File local/scripts/deploy.ps1",
-    "check:docs": "bun run scripts/embed-docs.ts --check"
+    "generate:assets": "node scripts/generate-assets.mjs",
+    "embed:docs": "node scripts/embed-docs.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "build:extension": "esbuild src/sillytavern-entry.ts --bundle --format=esm --outfile=index.js --platform=browser --target=es2022 --loader:.txt=text",
+    "build:server": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.mjs --target=node22 --loader:.txt=text",
+    "build": "npm run generate:assets && npm run typecheck && npm run build:extension && npm run build:server",
+    "dev": "npm run build && node dist/server.mjs",
+    "start": "node dist/server.mjs"
   },
   "devDependencies": {
     "@types/bun": "latest",
@@ -23,7 +25,11 @@
   },
   "dependencies": {
     "@tanstack/virtual-core": "^3.19.9",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
     "diff": "^9.0.0",
+    "esbuild": "^0.28.2",
+    "express": "^5.3.0",
     "modern-screenshot": "4.7.0",
     "tus-js-client": "^4.3.1",
     "zod": "^4.0.0"

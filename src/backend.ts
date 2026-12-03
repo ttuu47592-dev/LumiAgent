@@ -1,4 +1,5 @@
 import { characterPages, mapInBatches } from "./state/character-catalog";
+import { base64ToBytes as decodeBase64, bytesToBase64 as encodeBase64 } from "./lib/bytes";
 import { coerceAutoRetries } from "./agent/retry";
 import { FrontendBinding } from "./state/frontend-binding";
 import { advanceActivity, activitySnapshot, finishActivity } from "./state/assistant-activity";
@@ -1410,14 +1411,11 @@ function guessMimeType(path: string): string {
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
-  return Buffer.from(binary, "binary").toString("base64");
+  return encodeBase64(bytes);
 }
 
 function base64ToBytes(b64: string): Uint8Array {
-  const buf = Buffer.from(b64, "base64");
-  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  return decodeBase64(b64);
 }
 
 // Read an image file as base64 for the frontend to render a thumbnail. Separate

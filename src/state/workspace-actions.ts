@@ -1,4 +1,5 @@
 import type { SpindleAPI, SpindleFileRef } from "lumiverse-spindle-types";
+import { bytesToBase64 } from "../lib/bytes";
 import type { WorkspaceAction, WorkspaceResult } from "../workspace-contract";
 import * as workspace from "./workspace";
 
@@ -38,7 +39,7 @@ async function execute(spindle: SpindleAPI, userId: string, input: WorkspaceActi
       const bytes = await workspace.readBinary(spindle, userId, input.path);
       if (bytes.length > 2 * 1024 * 1024) throw new Error("Preview is limited to 2 MB. Download to open this file.");
       if (/\.(png|jpe?g|gif|webp|bmp|ico|avif|mp3|wav|ogg|m4a|flac|opus|mp4|webm|mov)$/i.test(input.path)) {
-        return { kind: "media", dataBase64: Buffer.from(bytes).toString("base64") };
+        return { kind: "media", dataBase64: bytesToBase64(bytes) };
       }
       if (bytes.includes(0)) throw new Error("This file has no text preview. Download to open it.");
       try { return { kind: "text", content: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; }
